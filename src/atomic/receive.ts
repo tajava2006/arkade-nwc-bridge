@@ -19,7 +19,6 @@ import {
   computeClaimSplit,
   finishClaim,
   policyFor,
-  vtxoUnrollDepth,
   serverUnrollScript,
   SqliteAtomicSwapRepository,
   SwapDirection,
@@ -326,7 +325,6 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
       {
         nowSecs: Math.floor(Date.now() / 1000),
         batchExpirySecs: v.expiresAt ? Math.floor(v.expiresAt.getTime() / 1000) : 0,
-        vhtlcDepth: await vtxoUnrollDepth(indexer, { txid, vout: Number(voutStr) }),
       },
     )
     if (problems.length > 0) {

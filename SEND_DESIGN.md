@@ -226,7 +226,7 @@ operator workspace `F32_VHTLC_PLAN.md`): the bridge is its sender, subdustd its
 receiver. Before funding, `checkSendOffer` holds subdustd's offer to the timing
 inequalities (S1–S3: its claim leaf matures before our lone refund, T leaves an
 unroll's room), and funding only takes coins that outlive T by an unroll and its
-confirmation (`sendFundingMinLifeSecs`) within the unroll-depth cap. No presig:
+confirmation (`sendFundingMinLifeSecs`) — the shallowest first, no depth cap. No presig:
 subdustd claims with the preimage.
 
 Recovery, in order: subdustd's cooperative cancel (seconds); after T, the
