@@ -43,6 +43,22 @@ const MIGRATIONS: readonly Migration[] = [
       CREATE INDEX idx_swaps_direction_state ON swaps(direction, state);
     `,
   },
+  {
+    version: 2,
+    description: 'dust+ swaps on the VHTLC (F32_VHTLC_PLAN): its CSV delays, frozen at init',
+    // NULL = the 4-leaf script (every row before this, and sub-dust after).
+    // JSON {claimDelaySecs, refundDelaySecs, refundNoReceiverDelaySecs}; T stays
+    // in refund_locktime. Frozen like fee_sats: the script address is built
+    // from them, so they can't move between init and fund.
+    sql: `ALTER TABLE swaps ADD COLUMN vhtlc TEXT;`,
+  },
+  {
+    version: 3,
+    description: 'on-chain execution of a VHTLC swap (F32_VHTLC_PLAN §7)',
+    // NULL = never left Ark. JSON OnchainProgress: set once the executor takes a
+    // swap whose VHTLC an unroll reached, so the offchain paths step aside.
+    sql: `ALTER TABLE swaps ADD COLUMN onchain TEXT;`,
+  },
 ]
 
 export interface SwapRow {
@@ -60,8 +76,30 @@ export interface SwapRow {
   fundingValue: number | null
   presigs: string | null
   preimage: string | null
+  /** Set for a VHTLC swap; null for the 4-leaf script. */
+  vhtlc: VhtlcDelays | null
+  /** Set once the on-chain executor owns the swap. */
+  onchain: OnchainProgress | null
   createdAt: number
   updatedAt: number
+}
+
+export interface OnchainProgress {
+  /** unrolling → csv_wait → spending → done; abandoned = nothing of ours to take (see reason). */
+  stage: 'unrolling' | 'csv_wait' | 'spending' | 'done' | 'abandoned'
+  /** Height the VHTLC output confirmed at (the CSV's start, and where a spend scan begins). */
+  height?: number
+  /** Our leaf spend, once broadcast; with its fee rate and broadcast height for the re-bump. */
+  spendTxid?: string
+  feeRate?: number
+  broadcastHeight?: number
+  reason?: string
+}
+
+export interface VhtlcDelays {
+  claimDelaySecs: number
+  refundDelaySecs: number
+  refundNoReceiverDelaySecs: number
 }
 
 export interface NewSwap {
@@ -74,6 +112,7 @@ export interface NewSwap {
   feeSats?: number
   selfDelay?: bigint
   invoice?: string
+  vhtlc?: VhtlcDelays
 }
 
 /** Fields a transition may set in the same atomic UPDATE as the state change. */
@@ -104,6 +143,8 @@ interface DbRow {
   funding_value: number | null
   presigs: string | null
   preimage: string | null
+  vhtlc: string | null
+  onchain: string | null
   created_at: number
   updated_at: number
 }
@@ -123,6 +164,8 @@ const fromDb = (r: DbRow): SwapRow => ({
   fundingValue: r.funding_value,
   presigs: r.presigs,
   preimage: r.preimage,
+  vhtlc: r.vhtlc === null ? null : (JSON.parse(r.vhtlc) as VhtlcDelays),
+  onchain: r.onchain === null ? null : (JSON.parse(r.onchain) as OnchainProgress),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 })
@@ -157,8 +200,8 @@ export class SwapStore {
       this.db
         .query(
           `INSERT INTO swaps (id, direction, payment_hash, state, amount, refund_locktime, user_pubkey,
-             fee_sats, self_delay, invoice, created_at, updated_at)
-           VALUES ($id, $direction, $hash, $state, $amount, $T, $user, $fee, $delay, $invoice, $now, $now)`,
+             fee_sats, self_delay, invoice, vhtlc, created_at, updated_at)
+           VALUES ($id, $direction, $hash, $state, $amount, $T, $user, $fee, $delay, $invoice, $vhtlc, $now, $now)`,
         )
         .run({
           id: s.id,
@@ -171,6 +214,7 @@ export class SwapStore {
           fee: s.feeSats ?? 0,
           delay: s.selfDelay === undefined ? null : s.selfDelay.toString(),
           invoice: s.invoice ?? null,
+          vhtlc: s.vhtlc ? JSON.stringify(s.vhtlc) : null,
           now,
         })
     } catch (e) {
@@ -180,6 +224,11 @@ export class SwapStore {
       throw e
     }
     return this.get(s.id)!
+  }
+
+  /** Record the on-chain executor's progress (no state transition). */
+  setOnchain(id: string, progress: OnchainProgress): void {
+    this.db.query('UPDATE swaps SET onchain = $p, updated_at = $now WHERE id = $id').run({ p: JSON.stringify(progress), now: nowSecs(), id })
   }
 
   get(id: string): SwapRow | undefined {

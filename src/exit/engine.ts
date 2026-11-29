@@ -11,7 +11,7 @@ import type { Network } from '../defaults'
 import { pickEsplora } from './esplora'
 import { getVaultVtxo } from './vault'
 import { VaultIndexer } from './vault_indexer'
-import { availableExitPath } from './csv'
+import { availableExitPath, swapPreimageFor } from './csv'
 import {
   createOrRestartExitOp,
   getExitOp,
@@ -227,11 +227,27 @@ export function startExitEngine(deps: ExitEngineDeps): ExitEngine {
     if (!status.confirmed) return
     const tip = await explorer.getChainTip()
     const confirmedAt = { height: status.blockHeight, time: status.blockTime }
-    if (availableExitPath(vtxo.tapTree, confirmedAt, tip, await deps.identity.xOnlyPublicKey())) {
+    if (availableExitPath(vtxo.tapTree, confirmedAt, tip, await deps.identity.xOnlyPublicKey(), swapPreimageFor(db, op.txid, op.vout))) {
       setExitOpState(db, op.txid, op.vout, 'sweepable')
       log(`exit-engine: ${op.txid}:${op.vout} CSV elapsed — sweepable`)
       notify(op.txid, op.vout)
+      sweepSwapVtxo(op.txid, op.vout)
     }
+  }
+
+  // A swap's VHTLC / shared vtxo is swept at once: a receive's claim must
+  // confirm before T (F32_VHTLC_PLAN R1), and nothing else waits on it. The
+  // poll retries one that failed (fee read, a broadcast race); it stops once
+  // the swap's own bookkeeping releases the vault row.
+  const sweeping = new Set<string>()
+  const sweepSwapVtxo = (txid: string, vout: number): void => {
+    const key = `${txid}:${vout}`
+    if (sweeping.has(key) || getVaultVtxo(db, txid, vout)?.source !== 'atomic') return
+    sweeping.add(key)
+    void engine
+      .sweep([{ txid, vout }])
+      .catch((e) => log(`exit-engine: auto-sweep of swap vtxo ${key} failed — ${e instanceof Error ? e.message : e}`))
+      .finally(() => sweeping.delete(key))
   }
 
   const runOp = async (txid: string, vout: number): Promise<void> => {
@@ -314,6 +330,7 @@ export function startExitEngine(deps: ExitEngineDeps): ExitEngine {
         ),
       )
     }
+    for (const op of listExitOps(db, ['sweepable'])) sweepSwapVtxo(op.txid, op.vout)
   }, deps.pollIntervalMs ?? DEFAULT_POLL_MS)
 
   // The nsec-derived onchain wallet: CPFP fuel source, default sweep
@@ -331,7 +348,7 @@ export function startExitEngine(deps: ExitEngineDeps): ExitEngine {
     return fundingWalletPromise
   }
 
-  return {
+  const engine: ExitEngine = {
     startExit(txid, vout) {
       createOrRestartExitOp(db, txid, vout)
       notify(txid, vout)
@@ -484,4 +501,5 @@ export function startExitEngine(deps: ExitEngineDeps): ExitEngine {
       listeners.clear()
     },
   }
+  return engine
 }

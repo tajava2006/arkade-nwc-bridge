@@ -11,9 +11,15 @@ import {
 } from '@arkade-os/sdk'
 import {
   AtomicVtxoScript,
+  buildVhtlc,
   canTransition,
+  checkReceiveBeforeClaim,
+  claimAlone,
+  receiveClaimDeadline,
   computeClaimSplit,
   finishClaim,
+  policyFor,
+  vtxoUnrollDepth,
   serverUnrollScript,
   SqliteAtomicSwapRepository,
   SwapDirection,
@@ -21,8 +27,12 @@ import {
   type AtomicSwapState,
   type AtomicPresig,
   type SharedVtxo,
+  type VhtlcDelays,
 } from './index'
 import { postJson, getJson } from './http'
+import { captureVtxo, expirySec, vtxoStatus } from '../exit/proof_sync'
+import { gcOrphanProofs, removeVtxo } from '../exit/vault'
+import { findExitOp, shouldRetrySwapExit } from '../exit/ops'
 import { confirmSpent, hrp, timelockType, toXOnly } from './ark_util'
 import type { NotifyFn } from '../nostr/notifier'
 
@@ -37,6 +47,15 @@ import type { NotifyFn } from '../nostr/notifier'
 // It runs on a boot + periodic pass (driveAtomicReceives) so a restart resumes
 // any swap that subdustd funded while we were down.
 
+/**
+ * The largest receive we accept on the 4-leaf script, where we (the claimer)
+ * have no unilateral leaf (F32): the operator could see our preimage and keep
+ * both sides, so the exposure must stay below dust. Our own constant, not
+ * arkd's dust: arkd is the operator too, and a dust it inflated would push big
+ * receives back onto the 4-leaf. 330 is mainnet's P2TR dust.
+ */
+export const FOUR_LEAF_RECEIVE_LIMIT_SATS = 330
+
 export interface AtomicReceiveDeps {
   identity: Identity
   /** ASP (arkd) REST base. */
@@ -46,6 +65,12 @@ export interface AtomicReceiveDeps {
   subdustdUrl: string
   /** Operator DM sink — fire-and-forget, never awaited on the swap path. */
   notify?: NotifyFn
+  /**
+   * Hand a vault vtxo to the exit engine (unroll + sweep through our leaf). A
+   * VHTLC receive whose claim arkd won't take (R1) or that was unrolled (R5)
+   * is claimed on chain this way, before T.
+   */
+  startExit?: (txid: string, vout: number) => void
 }
 
 // CLINK-originated receives are notified by the CLINK ack funnel with
@@ -113,7 +138,7 @@ export async function issueAtomicReceive(
   const H = sha256(preimage)
   const userXOnly = toXOnly(await deps.identity.xOnlyPublicKey())
 
-  const init = await postJson<{ swapId: string; invoice: string }>(
+  const init = await postJson<{ swapId: string; invoice: string; script?: 'vhtlc' | 'atomic4' }>(
     `${deps.subdustdUrl}/v2/subdust/atomic/receive/init`,
     {
       amount: amountSats,
@@ -122,6 +147,13 @@ export async function issueAtomicReceive(
       ...(descriptionHash ? { descriptionHash } : description ? { description } : {}),
     },
   )
+
+  // F32: an invoice we would never claim is not handed out.
+  if (amountSats >= FOUR_LEAF_RECEIVE_LIMIT_SATS && init.script !== 'vhtlc') {
+    throw new Error(
+      `subdustd offered a ${init.script ?? '4-leaf'} receive for ${amountSats} sats — at ${FOUR_LEAF_RECEIVE_LIMIT_SATS}+ only a VHTLC protects it; refusing`,
+    )
+  }
 
   // Persist BEFORE returning the invoice: if the payer pays and we crash, the
   // boot pass resumes the claim from the stored preimage.
@@ -156,6 +188,9 @@ interface ReceiveStatus {
    * hardcode 605184). Absent on older subdustd → fall back to the info delay.
    */
   boltzScriptDelay?: string
+  /** 'vhtlc' (a ≥ dust): claim through the VHTLC claim leaf, no presig. Absent = 4-leaf. */
+  script?: 'vhtlc' | 'atomic4'
+  vhtlc?: VhtlcDelays
 }
 
 /**
@@ -189,7 +224,14 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
     return false
   }
 
-  if (status.state !== 'funded' || !status.fundingOutpoint || !status.presigs || status.boltzPubkey === undefined || status.refundLocktime === undefined) {
+  const isVhtlc = status.script === 'vhtlc'
+  if (
+    status.state !== 'funded' ||
+    !status.fundingOutpoint ||
+    (isVhtlc ? !status.vhtlc : !status.presigs) ||
+    status.boltzPubkey === undefined ||
+    status.refundLocktime === undefined
+  ) {
     return false // subdustd hasn't funded yet
   }
 
@@ -204,24 +246,94 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   const userXOnly = toXOnly(await deps.identity.xOnlyPublicKey())
   const peerXOnly = toXOnly(hex.decode(status.boltzPubkey))
 
-  const script = new AtomicVtxoScript({
-    funder: peerXOnly,
-    claimer: userXOnly,
-    server,
-    paymentHash: hex.decode(swap.paymentHash),
-    refundLocktime: BigInt(status.refundLocktime),
-    exitDelay: d,
-  })
+  // F32 again at claim time: never show our preimage on a 4-leaf at or above
+  // dust (a receive issued before this rule, or a server that changed its mind).
+  if (!isVhtlc && a >= FOUR_LEAF_RECEIVE_LIMIT_SATS) {
+    console.warn(`atomic receive ${swapId}: funded as a 4-leaf for ${a} sats — not claiming (F32); subdustd refunds the payer at T`)
+    return false
+  }
+  const script = isVhtlc
+    ? buildVhtlc({
+        sender: peerXOnly,
+        receiver: userXOnly,
+        server,
+        paymentHash: hex.decode(swap.paymentHash),
+        timeouts: { refundLocktime: status.refundLocktime, ...status.vhtlc! },
+      })
+    : new AtomicVtxoScript({
+        funder: peerXOnly,
+        claimer: userXOnly,
+        server,
+        paymentHash: hex.decode(swap.paymentHash),
+        refundLocktime: BigInt(status.refundLocktime),
+        exitDelay: d,
+      })
 
   const [txid, voutStr] = status.fundingOutpoint.split(':')
   if (!txid || voutStr === undefined) throw new Error(`bad funding outpoint ${status.fundingOutpoint}`)
   const sharedPk = hex.encode(script.pkScript)
-  const { vtxos } = await indexer.getVtxos({ scripts: [sharedPk], spendableOnly: true })
+
+  // Our claim was attempted (the preimage may be out) and hasn't landed. Once
+  // the VHTLC is unrolled (R5) or the last moment an on-chain claim still
+  // beats T arrives (R1 — arkd refusing our claim, whatever it says), the claim
+  // goes on chain through the exit engine, and offchain attempts stop.
+  if (isVhtlc && swap.state === 'funded') {
+    const op = findExitOp(deps.db, txid, Number(voutStr))
+    if (op) {
+      // swept = our claim is on chain; subdustd harvests the preimage from it and
+      // settles, and the 'settled' status above converges this row.
+      if (op.state === 'swept' && canTransition(SwapDirection.Receive, swap.state, 'claimed')) repo.transition(swapId, 'claimed')
+      if (deps.startExit && shouldRetrySwapExit(op, Math.floor(Date.now() / 1000))) {
+        console.warn(`atomic receive ${swapId}: on-chain claim failed (${op.error}) — retrying`)
+        deps.startExit(txid, Number(voutStr))
+      }
+      return false
+    }
+    const { vtxos: any } = await indexer.getVtxos({ outpoints: [{ txid, vout: Number(voutStr) }] })
+    const cur = any.find((x) => x.txid === txid && x.vout === Number(voutStr))
+    const deadline = receiveClaimDeadline(policyFor(Number(d), info.network), status.refundLocktime, status.vhtlc!.claimDelaySecs)
+    const unrolled = !!cur?.isUnrolled
+    if (deps.startExit && (unrolled || Math.floor(Date.now() / 1000) >= deadline)) {
+      const why = unrolled ? 'the VHTLC was unrolled' : 'our claim is still not accepted at the last moment an on-chain claim beats T'
+      console.warn(`atomic receive ${swapId}: ${why} — claiming on chain`)
+      deps.notify?.('recv-noffer', () => `receive: ${why} — claiming ${a} sats on chain [hash ${swap.paymentHash.slice(0, 8)}]`)
+      deps.startExit(txid, Number(voutStr))
+      return false
+    }
+  }
+
+  // A VHTLC is read by outpoint, unfiltered: an unrolled one must still be
+  // seen (and claimed on chain), not reported missing.
+  const { vtxos } = isVhtlc
+    ? await indexer.getVtxos({ outpoints: [{ txid, vout: Number(voutStr) }] })
+    : await indexer.getVtxos({ scripts: [sharedPk], spendableOnly: true })
   const v = vtxos.find((x) => x.txid === txid && x.vout === Number(voutStr))
   if (!v) throw new Error(`shared vtxo ${status.fundingOutpoint} not found`)
 
   const shared: SharedVtxo = { txid, vout: Number(voutStr), value: v.value, script }
   const netHrp = hrp(info.network)
+
+  // Before the preimage leaves us (the claim shows it to the operator): the
+  // VHTLC's terms must still let an on-chain claim beat T (R1), its batch must
+  // outlive an unroll (R2), our leaf must mature first (C1/R5), and its unroll
+  // must be bounded. Failing any, we never claim — no preimage out, the HTLC
+  // times out and the payer is refunded. Rechecked each pass: T only gets closer.
+  if (isVhtlc && swap.state === 'invoice_issued') {
+    if (v.value < a) throw new Error(`VHTLC ${status.fundingOutpoint} holds ${v.value} < ${a} sats`)
+    const problems = checkReceiveBeforeClaim(
+      policyFor(Number(d), info.network),
+      { refundLocktime: status.refundLocktime, ...status.vhtlc! },
+      {
+        nowSecs: Math.floor(Date.now() / 1000),
+        batchExpirySecs: v.expiresAt ? Math.floor(v.expiresAt.getTime() / 1000) : 0,
+        vhtlcDepth: await vtxoUnrollDepth(indexer, { txid, vout: Number(voutStr) }),
+      },
+    )
+    if (problems.length > 0) {
+      console.warn(`atomic receive ${swapId}: not claiming — ${problems.join('; ')}`)
+      return false
+    }
+  }
   // subdustd's change output rides on subdustd's OWN wallet-script delay, not the
   // info delay — a wrong guess shifts the reconstructed claim txid off the
   // presig. Only subdustd's money depends on this value; our output stays pinned
@@ -237,13 +349,47 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   // died after a phase must not re-run it (transition() rejects funded →
   // funded, and re-claiming an already-spent shared vtxo can't succeed).
   let state = swap.state
+  if (state === 'invoice_issued' && isVhtlc) {
+    // Its proofs in the vault BEFORE the preimage leaves us: if the operator
+    // then refuses our claim, it can refuse to serve the chain as well (R1).
+    // No vault copy, no claim this pass.
+    try {
+      await captureVtxo(deps.db, indexer, {
+        txid,
+        vout: Number(voutStr),
+        valueSat: v.value,
+        source: 'atomic',
+        script: sharedPk,
+        tapTree: hex.encode(script.encode()),
+        status: vtxoStatus(v),
+        expiresAt: expirySec(v),
+      })
+    } catch (e) {
+      console.warn(`atomic receive ${swapId}: not claiming yet — the VHTLC's proofs couldn't be vaulted (${e instanceof Error ? e.message : e})`)
+      return false
+    }
+  }
   if (state === 'invoice_issued') {
+    // The row alone must rebuild the script later (an on-chain claim needs it).
+    repo.setScript(swapId, { refundLocktime: status.refundLocktime, peerPubkey: hex.encode(peerXOnly), vhtlc: isVhtlc ? status.vhtlc : undefined })
     repo.setFundingOutpoint(swapId, status.fundingOutpoint)
     repo.transition(swapId, 'funded')
     state = 'funded'
   }
   if (state === 'funded') {
-    await finishClaim(shared, split.outputs, unroll, status.presigs, deps.identity, preimage, ark)
+    if (isVhtlc && v.isUnrolled && deps.startExit) {
+      // R5 before our first claim: the VHTLC was unrolled (the server, or anyone)
+      // — arkd won't co-sign a claim of it. Ours on chain after d_c, before T.
+      console.warn(`atomic receive ${swapId}: the VHTLC was unrolled before our claim — claiming on chain`)
+      deps.startExit(txid, Number(voutStr))
+      return false
+    }
+    if (isVhtlc) {
+      // The whole VHTLC is ours: subdustd funded exactly a (its change left in the funding tx).
+      await claimAlone(shared, [{ script: bridgeAddr.pkScript, amount: BigInt(v.value) }], unroll, deps.identity, preimage, ark)
+    } else {
+      await finishClaim(shared, split.outputs, unroll, status.presigs!, deps.identity, preimage, ark)
+    }
     repo.transition(swapId, 'claimed')
   }
 
@@ -261,6 +407,15 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   await postJson(`${deps.subdustdUrl}/v2/subdust/atomic/receive/settle`, { swapId, preimage: swap.preimage })
   repo.transition(swapId, 'settled')
   notifyReceiveSettled(deps, swap)
+  if (isVhtlc) {
+    // claimed offchain: the vaulted VHTLC is spent, its proofs no longer needed
+    try {
+      removeVtxo(deps.db, txid, Number(voutStr))
+      gcOrphanProofs(deps.db)
+    } catch (err) {
+      console.warn(`atomic receive ${swapId}: vault release failed:`, err)
+    }
+  }
   return true
 }
 

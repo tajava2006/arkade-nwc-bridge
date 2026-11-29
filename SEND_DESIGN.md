@@ -219,6 +219,22 @@ as offchain-unspendable on the bridge too.**
 - Mainnet, alpha SDKs: confirm-before-send, surface the detected rail + fee, and
   treat offboard/LN as long-running (reuse the SSE pattern for result state).
 
+## 6b. LN send of dust+: the VHTLC and its on-chain end (F32, 2026-11)
+
+A Lightning send of dust or more funds the SDK VHTLC (`src/atomic/vhtlc.ts`,
+operator workspace `F32_VHTLC_PLAN.md`): the bridge is its sender, subdustd its
+receiver. Before funding, `checkSendOffer` holds subdustd's offer to the timing
+inequalities (S1–S3: its claim leaf matures before our lone refund, T leaves an
+unroll's room), and funding only takes coins that outlive T by an unroll and its
+confirmation (`sendFundingMinLifeSecs`) within the unroll-depth cap. No presig:
+subdustd claims with the preimage.
+
+Recovery, in order: subdustd's cooperative cancel (seconds); after T, the
+refund leaf (us + arkd); and if arkd refuses that too (S4), the exit engine
+unrolls before the batch can be swept and the funding comes back through our
+lone leaf after d_s (EXIT_DESIGN §5b). If subdustd turns up mid-exit with a
+preimage that opens the hash, the payment went through — booked claimed.
+
 ## 7. Send-screen VTXO breakdown + balance (rail-aware)
 
 Show every VTXO (a list/table is enough — a fancy graphic is optional polish,
@@ -253,16 +269,19 @@ money without going onchain.
 
 **Automatic trigger (2026-07-25):** the same consolidate-all is also the
 *automatic* renewal path — `src/auto_refresh.ts` polls every 10 min and runs
-the no-args `wallet.settle()` once any dust+ spendable VTXO is within **4d**
+the no-args `wallet.settle()` once any dust+ spendable VTXO is within **4.75d**
 of expiry (sub-dust/swept can't trigger on their own: post-anchor-rule arkd
 defers rounds anchored only by them). Rationale = the same win-win as the
-button: one wholesale round instead of several partial renewals. The 4d
+button: one wholesale round instead of several partial renewals. The 4.75d
 window is pinned by its neighbors: = arkd's expiry gap (larger just spams
-deferred intents) and > the atomic sub-dust send gate at its ceiling, 90h10m
-(boltz `subdustSendWindow` 90h + 10 min margin), with ~6h to spare — so no
-send, however long its LN route, meets a stretch where no VTXO may fund it.
-It was 3d against a 72h ceiling until 2026-10, when invoices behind an LSP
-hop (rizful.com: 435 blocks vs a 431 budget) turned out to be unroutable. The SDK's `settlementConfig` renewal underneath stays a **fixed
+deferred intents) and > the dust+ send gate at its ceiling — a VHTLC funding
+must outlive T by an unroll and its confirmation (`sendFundingMinLifeSecs`):
+4.40d at subdustd's 90h cap, 4.65d at the 96h the bridge would accept — so no
+send, however long its LN route, meets a stretch where no VTXO may fund it
+(a unit test holds the knob above it). It was 3d against a 72h ceiling until
+2026-10, when invoices behind an LSP hop (rizful.com: 435 blocks vs a 431
+budget) turned out to be unroutable; then 4d against the 4-leaf gate (T + 10
+min); 4.75d since the VHTLC (F32). The SDK's `settlementConfig` renewal underneath stays a **fixed
 1h backstop**, deliberately NOT scaled with the window — the SDK's renewal
 guard is a 30s cooldown, so a backstop ≥ the tree expiry would loop a round
 per minute (the pre-reset 1d-expiry seed is exactly such a config). Guards
