@@ -15,6 +15,9 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json bun.lock ./
 COPY packages ./packages
+# The operator CLI talks to the admin API on this container's 127.0.0.1:
+#   docker exec -it arkswapd arkswap-cli help
+RUN printf '#!/bin/sh\nexec bun run /app/packages/arkswapd/cli.ts "$@"\n' > /usr/local/bin/arkswap-cli && chmod +x /usr/local/bin/arkswap-cli
 EXPOSE 9010
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["bun", "run", "packages/arkswapd/healthcheck.ts", "/config/arkswapd.json"]

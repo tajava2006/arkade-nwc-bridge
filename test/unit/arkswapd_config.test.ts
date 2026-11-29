@@ -24,10 +24,17 @@ const problemsOf = (raw: unknown): string[] => {
 }
 
 describe('parseConfig', () => {
+  test('admin: its own port, never the swap API’s', () => {
+    expect(parseConfig({ ...minimal(), admin: { port: 9100 } }).config.admin).toEqual({ port: 9100 })
+    expect(problemsOf({ ...minimal(), admin: { port: 9010 } })).toEqual(['config.admin.port: must differ from config.http.port'])
+    expect(problemsOf({ ...minimal(), admin: { host: '0.0.0.0' } })).toEqual(['config.admin.host: unknown key'])
+  })
+
   test('minimal config gets the tuned mainnet knobs and a loopback bind', () => {
     const { config, warnings } = parseConfig(minimal())
     expect(config.swap).toEqual(DEFAULT_KNOBS)
     expect(config.http).toEqual({ host: '127.0.0.1', port: 9010 })
+    expect(config.admin).toEqual({ port: 9011 })
     expect(config.logLevel).toBe('info')
     expect(warnings).toEqual([])
   })

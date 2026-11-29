@@ -65,6 +65,14 @@ export interface HopHint {
   cltvExpiryDelta: number
 }
 
+/** Channel liquidity: what arkswapd can pay out (local) and take in (remote). */
+export interface ChannelBalance {
+  localSats: number
+  remoteSats: number
+  pendingOpenLocalSats: number
+  pendingOpenRemoteSats: number
+}
+
 export interface NodeInfo {
   pubkey: string
   /** LND's own chain name: mainnet | testnet | testnet4 | signet | regtest. */
@@ -238,6 +246,17 @@ export class LndClient {
       version: r.version,
       blockHeight: num(r.block_height),
       syncedToChain: Boolean(r.synced_to_chain),
+    }
+  }
+
+  /** Needs `offchain:read` (in arkswapd's baked macaroon). */
+  async channelBalance(): Promise<ChannelBalance> {
+    const r = await this.unary<any>(this.lightning, 'ChannelBalance', {})
+    return {
+      localSats: num(r.local_balance?.sat),
+      remoteSats: num(r.remote_balance?.sat),
+      pendingOpenLocalSats: num(r.pending_open_local_balance?.sat),
+      pendingOpenRemoteSats: num(r.pending_open_remote_balance?.sat),
     }
   }
 

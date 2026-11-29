@@ -102,6 +102,12 @@ export class ArkSigner {
     return getAllNormalizedVtxos(this.indexer, [script], { spendableOnly: true })
   }
 
+  /** Our coins past their batch (swept or expired): only a round brings them back (arkswap-cli ark refresh). */
+  async ownRecoverableVtxos(): Promise<VirtualCoin[]> {
+    const script = hex.encode((await this.selfScript()).pkScript)
+    return getAllNormalizedVtxos(this.indexer, [script], { recoverableOnly: true })
+  }
+
   /**
    * Our coins an unroll put on chain and nobody has spent yet. arkd's
    * spendableOnly leaves unrolled vtxos out, so this reads the script's whole
