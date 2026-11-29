@@ -34,6 +34,8 @@ export interface ArkswapdConfig {
   keyPath: string
   dbPath: string
   http: { host: string; port: number }
+  /** The operator API arkswap-cli talks to: always 127.0.0.1 inside the container, this port. */
+  admin: { port: number }
   logLevel: LogLevel
   swap: SwapKnobs
   chain?: ChainConfig
@@ -42,6 +44,9 @@ export interface ArkswapdConfig {
 // The live mainnet values carried over from boltz.conf `[ark]` (my-server
 // SETTINGS.md), so a deployment that omits a knob gets the tuned value, not the
 // fork's old 1800s default that left every multi-hop route NO_ROUTE.
+/** arkswap-cli's API port (127.0.0.1 only). */
+export const DEFAULT_ADMIN_PORT = 9011
+
 export const DEFAULT_KNOBS: SwapKnobs = {
   sendWindowSecs: 324_000,
   receiveWindowSecs: 21_600,
@@ -120,7 +125,7 @@ const parseSocket = (socket: string): string | undefined => {
 /** Pure: validates shape and the knob inequalities. File presence is `checkConfigFiles`. */
 export const parseConfig = (raw: unknown): { config: ArkswapdConfig; warnings: string[] } => {
   const r = new Reader()
-  const root = r.object(raw, 'config', ['network', 'arkdUrl', 'lnd', 'keyPath', 'dbPath', 'http', 'logLevel', 'swap', 'chain'])
+  const root = r.object(raw, 'config', ['network', 'arkdUrl', 'lnd', 'keyPath', 'dbPath', 'http', 'admin', 'logLevel', 'swap', 'chain'])
 
   const network = r.oneOf(root, 'network', 'config', NETWORKS)
   const arkdUrl = r.string(root, 'arkdUrl', 'config')
@@ -141,6 +146,11 @@ export const parseConfig = (raw: unknown): { config: ArkswapdConfig; warnings: s
     port: r.number(httpRaw, 'port', 'config.http', DEFAULT_HTTP.port, { integer: true, min: 1 }),
   }
   if (http.port > 65535) r.problems.push('config.http.port: out of range')
+
+  const adminRaw = root.admin === undefined ? {} : r.object(root.admin, 'config.admin', ['port'])
+  const admin = { port: r.number(adminRaw, 'port', 'config.admin', DEFAULT_ADMIN_PORT, { integer: true, min: 1 }) }
+  if (admin.port > 65535) r.problems.push('config.admin.port: out of range')
+  if (admin.port === http.port) r.problems.push('config.admin.port: must differ from config.http.port')
 
   const knobsRaw =
     root.swap === undefined ? {} : r.object(root.swap, 'config.swap', Object.keys(DEFAULT_KNOBS))
@@ -188,6 +198,7 @@ export const parseConfig = (raw: unknown): { config: ArkswapdConfig; warnings: s
     keyPath: r.string(root, 'keyPath', 'config'),
     dbPath: r.string(root, 'dbPath', 'config'),
     http,
+    admin,
     logLevel: r.oneOf(root, 'logLevel', 'config', LOG_LEVELS, 'info'),
     swap,
     ...(chain ? { chain } : {}),

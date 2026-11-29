@@ -59,7 +59,29 @@ export function shapePlan(values: readonly number[], ctx: Pick<RenewalSplitConte
   return pieces
 }
 
+/**
+ * `n` even pieces of the round's subtotal (net of the per-output fees), each at
+ * least dust — fewer when the subtotal can't give `n` that size. The operator's
+ * reshape (arkswap-cli ark refresh --split): receives spend whole coins, so a
+ * float squeezed into one coin (an offboard's change) can fund one at a time.
+ */
+export function evenPlan(ctx: Pick<RenewalSplitContext, 'subtotal' | 'dust' | 'outputFeeOn' | 'hasAssets'>, n: number): bigint[] {
+  if (ctx.hasAssets || n <= 1) return [ctx.subtotal]
+  for (let k = Math.floor(n); k > 1; k--) {
+    const fees = ctx.outputFeeOn(ctx.subtotal / BigInt(k)) * BigInt(k)
+    const net = ctx.subtotal - fees
+    const each = net / BigInt(k)
+    if (each < ctx.dust) continue
+    const pieces = Array.from({ length: k }, () => each)
+    pieces[0]! += net - each * BigInt(k)
+    return pieces
+  }
+  return [ctx.subtotal]
+}
+
 export interface FloatManager {
+  /** The SDK wallet over the float (the operator CLI's sends and offboards). */
+  wallet?(): Promise<import('@arkade-os/sdk').Wallet>
   getExpiringVtxos(thresholdMs?: number): Promise<VirtualCoin[]>
   renewVtxos(
     eventCallback?: undefined,
@@ -83,11 +105,41 @@ export class FloatRenewer {
     },
   ) {}
 
+  /**
+   * The operator's refresh (arkswap-cli ark refresh): the coins due now, as the
+   * pass would — or `all` of them, each into a fresh batch at its own value.
+   * Throws (unlike pass) so the CLI shows why nothing happened; arkd defers an
+   * intent with no coin inside its expiry gap.
+   */
+  async renewNow(all: boolean, split?: number): Promise<{ round: string; coins: number; sats: number; outputs: string }> {
+    const { manager, lock, log } = this.d
+    const thresholdSecs = all ? 100 * 365 * 86_400 : await this.threshold()
+    const due = await manager.getExpiringVtxos(thresholdSecs * 1000)
+    if (due.length === 0) throw new Error(all ? 'the float holds no renewable coin' : `no coin is due (renewal threshold ${thresholdSecs}s of batch life left) — use --all to renew every coin`)
+    const values = due.map((v) => v.value)
+    const round = await lock.run(() =>
+      manager.renewVtxos(undefined, {
+        thresholdSeconds: thresholdSecs,
+        split: {
+          maxOutputs: Math.max(this.d.maxOutputs ?? 16, split ?? 0),
+          plan: (ctx) => (split ? evenPlan(ctx, split) : shapePlan(values, ctx, this.d.maxOutputs ?? 16)),
+        },
+      }),
+    )
+    const sats = values.reduce((n, v) => n + v, 0)
+    log.info(`float: operator renewed ${due.length} coin(s) (${sats} sats) in round ${round}${split ? `, split into ${split}` : ''}`)
+    return { round, coins: due.length, sats, outputs: split ? `${split} even coins (fewer if a piece would be under dust)` : 'each coin at its own value' }
+  }
+
+  private async threshold(): Promise<number> {
+    return typeof this.d.thresholdSecs === 'number' ? this.d.thresholdSecs : await this.d.thresholdSecs()
+  }
+
   async pass(): Promise<{ renewed?: string; recovered?: string }> {
     const { manager, lock, log } = this.d
     const out: { renewed?: string; recovered?: string } = {}
     try {
-      const thresholdSecs = typeof this.d.thresholdSecs === 'number' ? this.d.thresholdSecs : await this.d.thresholdSecs()
+      const thresholdSecs = await this.threshold()
       const due = await manager.getExpiringVtxos(thresholdSecs * 1000)
       if (due.length > 0) {
         const values = due.map((v) => v.value)
@@ -159,9 +211,9 @@ export function lazyFloatManager(deps: {
       },
     },
   )
-  let manager: Promise<import('@arkade-os/sdk').VtxoManager> | undefined
+  let built: Promise<{ wallet: import('@arkade-os/sdk').Wallet; manager: import('@arkade-os/sdk').VtxoManager }> | undefined
   const get = () => {
-    manager ??= (async () => {
+    built ??= (async () => {
       const { InMemoryContractRepository, InMemoryWalletRepository, VtxoManager, Wallet } = await import('@arkade-os/sdk')
       const wallet = await Wallet.create({
         identity: deps.identity,
@@ -173,15 +225,16 @@ export function lazyFloatManager(deps: {
       })
       const [got, want] = [await wallet.getAddress(), await deps.expectedAddress()]
       if (got !== want) throw new Error(`renewal disabled: the SDK wallet address ${got} is not arkswapd's funding address ${want}`)
-      return new VtxoManager(wallet, false)
+      return { wallet, manager: new VtxoManager(wallet, false) }
     })()
     // A failed build (arkd down) is retried next pass; a mismatch keeps failing loudly.
-    manager.catch(() => (manager = undefined))
-    return manager
+    built.catch(() => (built = undefined))
+    return built
   }
   return {
-    getExpiringVtxos: async (ms) => (await get()).getExpiringVtxos(ms),
-    renewVtxos: async (cb, options) => (await get()).renewVtxos(cb, options as never),
-    recoverVtxos: async () => (await get()).recoverVtxos(),
+    wallet: async () => (await get()).wallet,
+    getExpiringVtxos: async (ms) => (await get()).manager.getExpiringVtxos(ms),
+    renewVtxos: async (cb, options) => (await get()).manager.renewVtxos(cb, options as never),
+    recoverVtxos: async () => (await get()).manager.recoverVtxos(),
   }
 }

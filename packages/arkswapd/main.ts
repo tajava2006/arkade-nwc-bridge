@@ -19,6 +19,8 @@ import { readFileSync } from 'node:fs'
 import { EsploraProvider, type OnchainProvider } from '@arkade-os/sdk'
 import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
 import { OnchainExecutor } from './onchain.ts'
+import { AdminService, startAdmin } from './admin.ts'
+import { dirname, join } from 'node:path'
 import { floatRenewThresholdSecs, policyFor } from 'arkswap-core'
 
 const path = process.argv[2]
@@ -96,14 +98,15 @@ const floatThresholdSecs = async (): Promise<number> => {
     config.swap.payMarginSecs,
   )
 }
+const floatManager = lazyFloatManager({
+  identity: signer.identity,
+  operator: signer.ark,
+  indexer: signer.indexer,
+  expectedAddress: async () => (await signer.receiveAddress()).encode(),
+  chainHeight: async () => (await lnd.getInfo()).blockHeight,
+})
 const float = new FloatRenewer({
-  manager: lazyFloatManager({
-    identity: signer.identity,
-    operator: signer.ark,
-    indexer: signer.indexer,
-    expectedAddress: async () => (await signer.receiveAddress()).encode(),
-    chainHeight: async () => (await lnd.getInfo()).blockHeight,
-  }),
+  manager: floatManager,
   lock: floatLock,
   thresholdSecs: floatThresholdSecs,
   log,
@@ -111,12 +114,14 @@ const float = new FloatRenewer({
 // The VHTLC's on-chain paths (F32_VHTLC_PLAN §7): without a chain backend an
 // unrolled VHTLC is not enforced — the script still guards it, nobody acts.
 let onchain: OnchainExecutor | undefined
+let chainProvider: OnchainProvider | undefined
 if (config.chain) {
   const c = config.chain
   const provider: OnchainProvider =
     c.kind === 'bitcoind'
       ? new BitcoindOnchainProvider(new BitcoindRpc({ url: c.url, user: c.user, password: readFileSync(c.passwordPath, 'utf8').trim() }))
       : new EsploraProvider(c.url)
+  chainProvider = provider
   onchain = new OnchainExecutor({ store, signer, provider, network: config.network, lnd, receive, locks, log, emit })
   void onchain
     .fuel()
@@ -134,6 +139,23 @@ if (config.chain) {
 const scanner = new Scanner({ store, send, receive, medianTimePast: () => lnd.medianTimePast(), float, onchain, log })
 scanner.start()
 
+// The operator API (arkswap-cli). Its cookie sits beside the database.
+const admin = startAdmin(
+  new AdminService({
+    config,
+    signer,
+    store,
+    lnd,
+    floatLock,
+    floatManager,
+    renewer: float,
+    chain: chainProvider && onchain ? { provider: chainProvider, executor: onchain } : undefined,
+    startedAt: Math.floor(Date.now() / 1000),
+    log,
+  }),
+  { port: config.admin.port, cookiePath: join(dirname(config.dbPath), 'arkswapd.cookie'), log },
+)
+
 let stopping = false
 const shutdown = (reason: string, code = 0) => {
   if (stopping) return
@@ -141,6 +163,7 @@ const shutdown = (reason: string, code = 0) => {
   log.info(`${reason}: shutting down`)
   scanner.stop()
   onchain?.stop()
+  admin.stop()
   server.stop(true)
   receive.close()
   lnd.close()

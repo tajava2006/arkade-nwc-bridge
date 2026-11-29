@@ -143,6 +143,52 @@ warning when empty). It pays unroll CPFPs and receives what the executor takes
 on chain. Keep a little there — without it a deadline-bound unroll can't move.
 Without `chain` at all, boot warns and an unrolled VHTLC goes unenforced.
 
+## Operator CLI (`arkswap-cli`)
+
+What arkswapd holds and moving it, `lncli`-style. The CLI is a thin client:
+every command is one call to the running daemon's admin API, which owns the
+key and the float lock — a send takes the float's coins under the same lock
+receive funding and renewal use, so it can't spend a coin a receive is being
+funded with.
+
+```sh
+docker exec -it arkswapd arkswap-cli help            # every command
+docker exec -it arkswapd arkswap-cli help ark send   # one command, in detail
+```
+
+On the host, an alias saves typing (`docker exec` needs `-it` to ask before
+sending): `alias arkswap-cli='docker exec -it arkswapd arkswap-cli'`.
+
+| command | does |
+|---|---|
+| `getinfo` | network, arkd / LND / chain backend, the two addresses, knobs, swap counts |
+| `balance` | float (spendable / recoverable / unrolled / what a receive could use now), fuel, LN channels (local = sends, remote = receives), money in unfinished swaps |
+| `swaps [--direction] [--state] [--limit]` · `swap <id\|hash>` | recent swaps / one swap row |
+| `ark address` · `ark vtxos [--all]` | the float's top-up address / its coins (state, batch expiry) |
+| `ark send <ark-addr> <sats>` | offchain send, our coin selection (no sub-dust change), no fee |
+| `ark sweep <ark-addr>` | every spendable coin, no change |
+| `ark offboard <btc-addr> <sats\|all>` | collaborative exit in a round; arkd's onchain-output fee comes off the top |
+| `ark refresh [--all]` | renew now: the coins due (what the automatic renewal does), or every coin |
+| `onchain address` · `utxos` · `feerate` | the fuel address / its coins / the backend's estimate |
+| `onchain send <btc-addr> <sats> [--fee-rate]` | exact fee, change home (under dust → fee), RBF |
+| `onchain sweep <btc-addr> [--fee-rate]` | every fuel coin, one output = total − rate × vsize of that exact tx |
+
+- **Spending commands print their plan, then ask.** `--dry-run` stops at the
+  plan; `--yes` skips the question (required when stdin isn't a terminal).
+- **The fuel pays unroll CPFPs.** `onchain send/sweep` warn when they empty it,
+  and refuse while a swap is being enforced on chain (`--force` overrides).
+- **Renewal is automatic** (the scanner, every pass, at the float renewal
+  threshold — ≈ 3.1 d of batch life on mainnet). `ark refresh` only runs it now;
+  `--all` needs one coin inside arkd's expiry gap or arkd defers the round.
+- **Output is JSON** (sats as integers), so it pipes into `jq`.
+
+How it is reached: the admin API listens on **127.0.0.1 inside the container**
+only (`config.admin.port`, default 9011) — other containers on the network can't
+reach it — and wants the cookie arkswapd writes at boot beside its database
+(`arkswapd.cookie`, mode 600, removed at shutdown), like bitcoind's `.cookie`.
+The CLI finds both through `/config/arkswapd.json` (`--config` to point
+elsewhere).
+
 ## Ark key
 
 arkswapd has its own key and its own float. It funds every receive from that
@@ -238,6 +284,9 @@ when the LND cert, macaroon or key file is unreadable.
 Required: `network`, `arkdUrl`, `lnd.*`, `keyPath`, `dbPath`. `http` defaults to
 `127.0.0.1:9010` (set `0.0.0.0` in a container), `logLevel` to `info`, and every
 `subdust` knob to the value below.
+
+`admin` is `{ "port": 9011 }` by default — the operator CLI's API, always on the
+container's 127.0.0.1.
 
 `chain` is exactly one of `bitcoind` (JSON-RPC; needs `txindex=1` — the
 executor looks transactions up by txid — and finds spenders by scanning blocks)

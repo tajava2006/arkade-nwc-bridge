@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { FloatLock, FloatRenewer, shapePlan } from '../../packages/arkswapd/float'
+import { FloatLock, FloatRenewer, evenPlan, shapePlan } from '../../packages/arkswapd/float'
 
 const ctx = (subtotal: number, over: { fee?: number; assets?: boolean } = {}) => ({
   subtotal: BigInt(subtotal),
@@ -8,6 +8,23 @@ const ctx = (subtotal: number, over: { fee?: number; assets?: boolean } = {}) =>
   hasAssets: over.assets ?? false,
 })
 const silent = { debug() {}, info() {}, warn() {}, error() {} } as never
+
+describe('evenPlan — the operator reshapes the float into n coins', () => {
+  test('n even pieces, the remainder on the first; the sum matches', () => {
+    const p = evenPlan(ctx(285_000), 8)
+    expect(p).toHaveLength(8)
+    expect(p.reduce((a, b) => a + b, 0n)).toBe(285_000n)
+    expect(new Set(p.slice(1)).size).toBe(1)
+  })
+  test('output fees come off the subtotal', () => {
+    const p = evenPlan(ctx(10_000, { fee: 10 }), 4)
+    expect(p.reduce((a, b) => a + b, 0n)).toBe(10_000n - 40n)
+  })
+  test('fewer pieces when n would put one under dust; one when even two can’t', () => {
+    expect(evenPlan(ctx(1_000), 8)).toHaveLength(3) // 333 each
+    expect(evenPlan(ctx(500), 4)).toEqual([500n])
+  })
+})
 
 describe('shapePlan — a renewal keeps the float shape', () => {
   test('one output per coin at its own value (receives spend whole coins)', () => {

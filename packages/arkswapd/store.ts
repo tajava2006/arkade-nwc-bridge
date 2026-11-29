@@ -241,6 +241,33 @@ export class SwapStore {
     return r ? fromDb(r) : undefined
   }
 
+  /** Swap counts per direction and state (the operator CLI's getinfo). */
+  counts(): { direction: Direction; state: string; n: number }[] {
+    return this.db
+      .query<{ direction: Direction; state: string; n: number }, []>('SELECT direction, state, COUNT(*) AS n FROM swaps GROUP BY direction, state ORDER BY direction, state')
+      .all()
+  }
+
+  /** Newest first, for the operator CLI: optionally one direction and/or one state. */
+  recent(opts: { direction?: Direction; state?: string; limit: number }): SwapRow[] {
+    const where: string[] = []
+    const params: Params = { limit: opts.limit }
+    if (opts.direction) {
+      where.push('direction = $direction')
+      params.direction = opts.direction
+    }
+    if (opts.state) {
+      where.push('state = $state')
+      params.state = opts.state
+    }
+    return this.db
+      .query<DbRow, Params>(
+        `SELECT * FROM swaps ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at DESC, id DESC LIMIT $limit`,
+      )
+      .all(params)
+      .map(fromDb)
+  }
+
   list(direction: Direction, states: readonly ServerState[]): SwapRow[] {
     if (states.length === 0) return []
     const params: Params = { direction }
