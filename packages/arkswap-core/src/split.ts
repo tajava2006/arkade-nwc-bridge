@@ -1,6 +1,6 @@
 import type { ArkAddress } from '@arkade-os/sdk'
 
-// Claim-split calculator (ATOMIC_SUBDUST_PLAN.md §3.2). The claim arkTx pays the
+// Claim-split calculator (PROTOCOL.md). The claim arkTx pays the
 // claimer its amount a (always a sub-dust OP_RETURN vtxo — recoverable) and
 // returns the funder's change. Outputs must sum to the funding value V (arkd
 // enforces inputAmount == outputAmount; the P2A anchor is value 0 and is added

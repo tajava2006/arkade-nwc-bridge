@@ -1,7 +1,7 @@
 import type { LndClient, PaymentSnapshot, TrackResult } from './lnd/client.ts'
 
 // The safety gate for the atomic sub-dust cooperative cancel
-// (ATOMIC_SUBDUST_PLAN.md §11). Co-signing the funder's unwind hands back the
+// (docs/archive/ATOMIC_SUBDUST_PLAN.md §11). Co-signing the funder's unwind hands back the
 // coin we would have claimed from, so it may only happen once NO HTLC under
 // that payment hash can still settle. Wrong in the permissive direction, we
 // pay the invoice and lose the funding — the one way the swap stops being

@@ -3,7 +3,7 @@
 The one path unit tests can't cover: real 1P1C package broadcasts, a real CSV
 timelock, a real sweep — driven from the browser at localhost:4282 against a
 full local regtest stack. This is the existence proof for the exit feature
-(EXIT_PLAN.md #15, design in EXIT_DESIGN.md).
+(docs/archive/EXIT_PLAN.md #15, design in EXIT_DESIGN.md).
 
 ## What it needs
 
@@ -16,8 +16,8 @@ full local regtest stack. This is the existence proof for the exit feature
   `REGTEST_DIR` overrides everything.
 - **Not** a Lightning setup: the bridge boots Ark-only here (no `lightning`
   block in its config.json). Unilateral exit uses only arkd + esplora; the
-  Lightning drills — including exiting a stuck solver lockup — run on the
-  operator workspace's solver harness.
+  Lightning drills — the VHTLC's on-chain paths included — run on the
+  operator workspace's swap harness (`test-script/regtest-swap.sh`).
 
 ## You are the miner
 

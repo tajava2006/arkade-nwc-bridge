@@ -75,8 +75,9 @@ esplora reads).
 
 ## Known gaps (accepted)
 
-- **Anything that doesn't pass through the bridge is invisible**: sends from
-  the PWA on the same key, plain offchain receives to the Ark address.
+- **Anything that doesn't pass through the bridge is invisible**: sends made
+  elsewhere with the same key (the PWA did, while it ran), plain offchain
+  receives to the Ark address.
   Classifying "new vtxo with no known context" as a plain receive needs a
   vtxo-mirror + exclusion bookkeeping (own change, auto-settle outputs,
   atomic claim legs) whose false-positive risk outweighs the gap today.

@@ -43,7 +43,7 @@ import { ArkSigner, hrpOf } from '../../packages/arkswapd/ark/signer'
 // three purely server-side drills (init F17/F10, harvest F1, refund F2/F16)
 // live in arkswapd_receive / arkswapd_scan / arkswapd_send, which exercise the
 // same scenarios against the same code. Mapping of all 41 original checks:
-// SOLVER_MIGRATION_PLAN.md SM-51.
+// archive/SOLVER_MIGRATION_PLAN.md SM-51.
 //
 //   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/drill_atomic.test.ts
 

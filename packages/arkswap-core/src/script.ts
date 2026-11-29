@@ -9,7 +9,7 @@ import {
   type TapLeafScript,
 } from '@arkade-os/sdk'
 
-// The atomic sub-dust shared script (ATOMIC_SUBDUST_PLAN.md §3.1). A single
+// The atomic sub-dust shared script (PROTOCOL.md). A single
 // funder F locks a regular vtxo V behind four leaves; the payment amount a is
 // folded into a pre-signed claim split, never into the shared output itself.
 // Proven end-to-end on regtest in spike #01 (claim/refund/cancel) and #02

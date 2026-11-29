@@ -52,7 +52,7 @@ import {
   type EsploraReader,
 } from './boost'
 
-// The emergency half of unilateral exit (EXIT_PLAN #09): drives the SDK's
+// The emergency half of unilateral exit (docs/archive/EXIT_PLAN.md #09): drives the SDK's
 // Unroll.Session over the local vault (VaultIndexer) with CPFP fees paid by
 // the nsec-derived OnchainWallet — nothing here touches the ASP, so the
 // engine runs identically in ready and degraded mode.
@@ -78,7 +78,7 @@ export interface ExitEngine {
   startExit(txid: string, vout: number): void
   /**
    * Spend sweepable vtxos through their CSV exit path in ONE tx (fee
-   * sharing — the exit decision was already made per-vtxo, EXIT_PLAN §1).
+   * sharing — the exit decision was already made per-vtxo, docs/archive/EXIT_PLAN.md §1).
    * destAddress defaults to the nsec-derived P2TR.
    */
   sweep(outpoints: { txid: string; vout: number }[], destAddress?: string): Promise<SweepResult>
@@ -236,7 +236,7 @@ export function startExitEngine(deps: ExitEngineDeps): ExitEngine {
   }
 
   // A swap's VHTLC / shared vtxo is swept at once: a receive's claim must
-  // confirm before T (F32_VHTLC_PLAN R1), and nothing else waits on it. The
+  // confirm before T (PROTOCOL.md R1), and nothing else waits on it. The
   // poll retries one that failed (fee read, a broadcast race); it stops once
   // the swap's own bookkeeping releases the vault row.
   const sweeping = new Set<string>()

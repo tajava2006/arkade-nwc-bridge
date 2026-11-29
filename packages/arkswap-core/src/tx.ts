@@ -16,7 +16,7 @@ import { funderKey, roleLeaves, type SwapScript } from './swap_script'
 import type { AtomicOutput } from './split'
 
 // Deterministic tx builders + presign for the atomic sub-dust protocol
-// (ATOMIC_SUBDUST_PLAN.md §3.2, §5). Formalizes the exact flow proven in spikes
+// (PROTOCOL.md). Formalizes the exact flow proven in spikes
 // #01 (claim/refund/cancel) and #02 (uexit sweep). The wire format is PSBT
 // base64 so the arkswapd vendored copy (§8 [#03]) uses these functions unchanged.
 

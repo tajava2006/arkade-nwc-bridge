@@ -72,7 +72,7 @@ describe('exit paths we can sign alone (SM-55)', () => {
   })
 })
 
-// F32_VHTLC_PLAN §7: a receive VHTLC's claim leaf (receiver + preimage + CSV)
+// PROTOCOL.md, on-chain enforcement: a receive VHTLC's claim leaf (receiver + preimage + CSV)
 // is ours too — but only with the preimage its hashlock wants.
 describe('a receive VHTLC: our claim leaf needs the preimage', () => {
   const preimage = new Uint8Array(32).fill(9)

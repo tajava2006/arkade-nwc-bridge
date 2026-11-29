@@ -31,7 +31,7 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 }
 
 
-// The receive side of the executor (F32_VHTLC_PLAN §5.4), with arkswapd as the
+// The receive side of the executor (PROTOCOL.md R1–R5), with arkswapd as the
 // VHTLC's sender. The user (played here) unrolls the VHTLC:
 //   A. and claims it on chain with the preimage (what the bridge does when its
 //      offchain claim is censored, R1/R5) → arkswapd reads the preimage out of

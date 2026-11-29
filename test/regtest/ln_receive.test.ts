@@ -95,7 +95,7 @@ describe.skipIf(!ARKSWAPD_URL)('LN receive core on regtest', () => {
     expect(JSON.parse(sh('exec', 'lnd', 'lncli', '--network=regtest', 'lookupinvoice', r.payment_hash)).state).toBe('SETTLED')
     const coins = await wallet.getSpendableVtxos({ withRecoverable: false } as never)
     expect(coins.map((v) => v.value)).toContain(5_000)
-    // ≥ dust → claimed off a VHTLC (F32_VHTLC_PLAN): its terms are on the row, the 4-leaf was never offered
+    // ≥ dust → claimed off a VHTLC (PROTOCOL.md): its terms are on the row, the 4-leaf was never offered
     const row = db
       .query<{ vhtlc: string | null; peer_pubkey: string | null; refund_locktime: number; state: string }, [string]>(
         `SELECT vhtlc, peer_pubkey, refund_locktime, state FROM atomic_swaps WHERE payment_hash = ?`,

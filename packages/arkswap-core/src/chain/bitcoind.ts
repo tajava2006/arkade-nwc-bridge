@@ -4,7 +4,7 @@ import type { Coin, ExplorerTransaction, OnchainProvider } from '@arkade-os/sdk'
 // The SDK's OnchainProvider over our own bitcoind's JSON-RPC, so the unroll /
 // CPFP / sweep machinery (Unroll.Session, OnchainWallet, the exit engine) runs
 // with no third party in the path — the same interface EsploraProvider fills
-// (F32_VHTLC_PLAN Q2: either backend). Needs txindex=1: confirmed txs are read
+// (either backend). Needs txindex=1: confirmed txs are read
 // by txid.
 //
 // Two methods have no bitcoind equivalent and refuse rather than half-work:

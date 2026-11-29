@@ -29,7 +29,7 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 }
 
 
-// R5 from the bridge's side (F32_VHTLC_PLAN §5.4): the VHTLC of a receive is
+// R5 from the bridge's side (PROTOCOL.md R1–R5): the VHTLC of a receive is
 // unrolled before the bridge claims it (the server, or anyone). arkd won't
 // co-sign a claim of an unrolled vtxo; the bridge vaults the VHTLC, hands it
 // to its exit engine, and after d_c the engine sweeps it through our claim

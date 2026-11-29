@@ -31,7 +31,7 @@ export function renderBalanceFragment(balance: WalletBalance | null): RawHtml {
  * would drop out of a vault-based denominator entirely — "3/3" green while
  * the ASP says you own 4. proven < claimed means the difference exists only
  * on the server's word, so it shows as a loud warning, not a muted sync note
- * (EXIT_PLAN §6 "증명 신선도 = 탈출 가능성").
+ * (docs/archive/EXIT_PLAN.md §6 "증명 신선도 = 탈출 가능성").
  */
 export function renderExitReadinessFragment(snap: ProofSyncSnapshot | null): RawHtml {
   if (!snap) {

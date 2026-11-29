@@ -12,7 +12,7 @@ export interface FundingStatus {
   balanceSat: number | null
 }
 
-// Per-vtxo action + funding panel (EXIT_PLAN #14). Actions are per-vtxo only
+// Per-vtxo action + funding panel (docs/archive/EXIT_PLAN.md #14). Actions are per-vtxo only
 // (§1: no bulk exit). Full cost sits visibly next to the button; the confirm
 // dialog is a short irreversibility gate. The funding panel warns when the
 // exit-fuel address can't cover the CPFP fees the unroll will need.

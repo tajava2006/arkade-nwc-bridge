@@ -44,11 +44,13 @@ nostr client  ──┐
 ```
 
 Funds live as VTXOs in your Ark wallet. Every Lightning payment, either
-way, is arkswapd's atomic swap: a shared VTXO with pre-signed spends, where
-the preimage that pays one side is the one that settles the other. A send
-is claimed by arkswapd only with the payment's preimage — so it gets the
-sats only by paying the invoice — and a failed payment is unwound back to
-you at once.
+way, is arkswapd's atomic swap: the preimage that pays one side is the one
+that settles the other. From dust up the swap output is the SDK's standard
+VHTLC — each side can take its part on chain alone, so neither arkswapd nor
+the Ark server (even together) can keep both the payment and the coin, and
+the bridge does that on-chain step itself if it has to. Below dust it is a
+shared VTXO with a pre-signed claim split. A failed payment is unwound back
+to you at once.
 Sends arrive over NWC (`pay_invoice`); receives come through the CLINK
 noffer or NWC `make_invoice`. The bridge runs the swap state machines for
 you either way.
@@ -236,10 +238,12 @@ is revealed and both legs settle, or the refund timelock passes and the
 funder recovers everything; there is no state where one side is paid and
 the other isn't. Sends carry a 0.5% fee, folded into the claim output.
 
-Full mechanics, including the failure analysis, in
-[`ATOMIC_SUBDUST_PLAN.md`](ATOMIC_SUBDUST_PLAN.md) (§10 is current).
+That 4-leaf script trusts the funder up to the sub-dust amount (less than
+the on-chain cost of cheating). Both scripts, their timing rules and who can
+do what on chain:
+[`packages/arkswap-core/PROTOCOL.md`](packages/arkswap-core/PROTOCOL.md).
 [`SEND_DESIGN.md`](SEND_DESIGN.md) and
-[`RECEIVE_DESIGN.md`](RECEIVE_DESIGN.md) describe the dust+ swap rails.
+[`RECEIVE_DESIGN.md`](RECEIVE_DESIGN.md) cover the bridge's side.
 
 ### Unilateral exit (works with the Ark server dead)
 

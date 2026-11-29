@@ -73,7 +73,7 @@ async function resolveInput(deps: SweepDeps, txid: string, vout: number): Promis
   const tip = await deps.explorer.getChainTip()
   // Only a leaf we can sign alone: a swap lockup's other CSV leaves need the
   // provider's signature or the preimage (SM-55) — unless it's our own receive
-  // VHTLC's claim leaf and the swap row holds that preimage (F32_VHTLC_PLAN §7).
+  // VHTLC's claim leaf and the swap row holds that preimage (PROTOCOL.md, on-chain enforcement).
   const preimage = swapPreimageFor(deps.db, txid, vout)
   const exit = availableExitPath(
     vtxo.tapTree,

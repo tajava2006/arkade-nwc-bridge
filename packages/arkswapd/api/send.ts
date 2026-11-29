@@ -35,7 +35,7 @@ import { badRequest, HttpError, validateArgs, xOnlyHex, type SwapLocks } from '.
 // invoice, and claim `a` (+ fee) with the revealed preimage. Request/response
 // shapes are the Boltz fork's.
 //
-// Two scripts (F32_VHTLC_PLAN.md, D12). Dust+ rides the SDK's VHTLC: our claim
+// Two scripts (arkswap-core PROTOCOL.md). Dust+ rides the SDK's VHTLC: our claim
 // needs no presig (the preimage is the consent), and its unilateralClaim leaf
 // matures before the funder's own, so a funder who unrolls while holding our
 // HTLC still loses the race on chain — d_s is sized for that (vhtlc.ts S1).

@@ -8,7 +8,7 @@ import { layout } from './layout'
 import { copyIcon } from './ui'
 import { fundingPanel } from './exit_detail'
 
-// The /exit tab (EXIT_PLAN #12): one row per mirrored vtxo, execution
+// The /exit tab (docs/archive/EXIT_PLAN.md #12): one row per mirrored vtxo, execution
 // strictly per-vtxo (§1 — no bulk button, ever). Every number a user needs
 // to answer "is pulling this one out worth it" sits in the row: expiry (the
 // hard deadline — after the ASP sweeps, proofs are dead), proof
@@ -129,7 +129,7 @@ export interface ExitSummary {
   unresolved: number
 }
 
-// The last mile (EXIT_PLAN #17): everything the exit accumulated on the
+// The last mile (docs/archive/EXIT_PLAN.md #17): everything the exit accumulated on the
 // fuel P2TR → an address the user PROVED they control. The proof is a
 // challenge signature — a mistyped or clipboard-swapped address can't
 // produce one — and it is REQUIRED: the escape hatch for wallets that

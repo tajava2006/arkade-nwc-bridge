@@ -1,14 +1,11 @@
 # RECEIVE_DESIGN.md — bridge-native receive
 
-> **2026-11 — Lightning moved off Boltz.** Every Lightning receive — NWC
-> `make_invoice` and the CLINK noffer, any amount — is now an atomic receive
-> against the operator's `arkswapd` (decision D10: a solver's hold invoice
-> cannot carry a NIP-57 description hash), 1:1 with no fee. Sections that
-> describe Boltz reverse swaps, the ≥dust/sub-dust split or
-> `clink_offer_receipts` are history; CLINK receipts all go through
-> `sendClinkAck`. Onboarding, the boarding address and the noffer itself are
-> unchanged. Record: the operator workspace's `SOLVER_MIGRATION_PLAN.md`
-> (SM-44, SM-45).
+> Lightning is the operator's own **arkswapd**, every amount: NWC `make_invoice`
+> and the CLINK noffer both go through `issueInvoice` (`src/ln_receive.ts`), an
+> atomic receive, 1:1 with no fee — dust+ on the VHTLC, below dust on the
+> 4-leaf script (`packages/arkswap-core/PROTOCOL.md`). Until 2026-11 this was
+> Boltz reverse swaps; that history is in the operator workspace's
+> `archive/SOLVER_MIGRATION_PLAN.md`.
 
 The bridge already *receives* through NWC `make_invoice`, but only on behalf of a
 connected Nostr client. This is the design for the bridge's own dashboard receive
@@ -16,9 +13,9 @@ surface: the operator's wallet taking funds in over every rail, no NWC client in
 the loop. Counterpart to [SEND_DESIGN.md](SEND_DESIGN.md); see
 [DESIGN.md](DESIGN.md) for the surrounding architecture.
 
-All SDK/protocol behavior below was verified against `@arkade-os/sdk`,
-`@arkade-os/boltz-swap`, and `boltz-backend` source (function names cited; line
-numbers are version-specific, given as orientation, not contract). Fee policy
+All SDK/protocol behavior below was verified against `@arkade-os/sdk` source
+(function names cited; line numbers are version-specific, given as orientation,
+not contract). Fee policy
 cross-refs `FEE_MODEL.md`.
 
 ## 1. Decisions
@@ -48,13 +45,13 @@ cross-refs `FEE_MODEL.md`.
 
 | Source | Rail | Mechanism | Onchain txs / cost |
 |---|---|---|---|
-| Lightning | CLINK noffer (reverse swap) | noffer → kind-21001 → `createLightningInvoice` → Ark | 0 onchain; Boltz reverse fee |
+| Lightning | CLINK noffer (+ NIP-57 zaps) | noffer → kind-21001 → `issueInvoice` (atomic receive on arkswapd) → Ark | 0 onchain; no fee (1:1) |
 | Ark address | offchain | `wallet.getAddress()` | instant, free |
 | onchain BTC | **native boarding** | `wallet.getBoardingAddress()` → fund → settlement round | 2 onchain (fund + round) |
 
 ## 3. Lightning receive = CLINK noffer (built)
 
-Implemented in [`src/clink/`](src/clink/). The Boltz/CLINK SDK only ships the
+Implemented in [`src/clink/`](src/clink/). The CLINK SDK only ships the
 *payer* half, so the receiver loop is ours.
 
 - One static spontaneous-price offer (`offer id = "default"`), served under the
@@ -69,82 +66,56 @@ Implemented in [`src/clink/`](src/clink/). The Boltz/CLINK SDK only ships the
   the operator regenerates by hand (dashboard shows its status). See
   [`offers.ts`](src/clink/offers.ts), [`nip19_offer.ts`](src/clink/nip19_offer.ts).
 - Both responses (invoice and receipt) go to the relay the **request arrived
-  on** — snapshotted into the handler for the invoice reply, persisted in
-  `clink_offer_receipts` for the later receipt — never the
-  "current" relay, so a regenerate/restart in between still reaches the payer.
-- Flow: payer sends kind-21001 → we validate + `createLightningInvoice` (Boltz
-  reverse swap → Ark) → reply bolt11 → on settlement publish the CLINK Payment
-  Receipt (kind 21001 `{res:ok,preimage}`).
+  on** — snapshotted into the handler for the invoice reply, persisted for the
+  later receipt — never the "current" relay, so a regenerate/restart in between
+  still reaches the payer.
+- Flow: payer sends kind-21001 → we validate + `issueInvoice` (an atomic receive
+  on arkswapd: a hold invoice for our preimage's hash) → reply bolt11 → once the
+  swap settles locally, publish the CLINK Payment Receipt (kind 21001
+  `{res:ok,preimage}`) — the preimage is ours from the start.
+- The receipt info is persisted **before** the invoice goes out (table
+  `clink_subdust_receipts`, keyed on the payment hash — named from when only
+  sub-dust went this way; every amount does now), so a payment that settles
+  while the bridge is down still gets its receipt: `reconcileClinkAcks` (boot +
+  30 s) reads the local `atomic_swaps` row, publishes once it is `settled`, and
+  deletes the row; a TTL drops never-paid ones.
 
-### Phase 2 — NIP-57 zaps (deferred, blocked upstream)
+### NIP-57 zaps (built)
 
-Real public zaps need the invoice to commit `description_hash = SHA256(zap
-request)` so the kind-9735 receipt verifies (NIP-57 / nips/57.md). The chain:
+A request may carry a kind-9734 zap request in its `zap` field. We validate it
+(NIP-57 Appendix D), mint the invoice with `descriptionHash = SHA256(exact
+zap-request string)` — a BOLT11 carries a description **or** a hash, and the
+hash is what a 9735 verifier checks — and on settlement publish the kind-9735
+receipt (Appendix E: public, plaintext, to the relays in the 9734's `relays`
+tag, carrying that exact string as `description`), in
+[`zap.ts`](src/clink/zap.ts). arkswapd passes the hash straight into the hold
+invoice; this is why every receive goes to arkswapd (D10 — a solver's invoice
+couldn't carry it). The CLINK receipt above is sent too, zap or not.
 
-- Boltz backend already accepts `descriptionHash` on `POST /v2/swap/reverse`.
-- LND embeds a precomputed hash and prefers it over memo; the CLN hold plugin
-  takes a precomputed hash too; CLN's core `invoice` cmd instead self-hashes a
-  description (`deschashonly`). None verify hash == SHA256(description). BOLT11
-  carries a description **or** a hash, never both.
-- The only gap was `@arkade-os/boltz-swap`, which dropped `descriptionHash`.
-  Fixed by upstream PR **arkade-os/ts-sdk#576** (adds the passthrough). Until it
-  lands + releases, we do not advertise zap (offer id stays `default`, not
-  `zap_`-prefixed) and do not emit a 9735 we can't make verifiable.
-- When ready: validate the 9734 (NIP-57 Appendix D), pass `descriptionHash =
-  sha256(exact zap-request string)` to `createLightningInvoice`, keep that exact
-  string for the receipt, and on settlement publish kind 9735 (public, plaintext,
-  to the relays in the 9734 `relays` tag — distinct from our nip44-encrypted
-  CLINK receipt on the noffer relay).
+### 3a. How the receive itself works
 
-### Sub-dust receive (< 330 sats) — atomic shared-vtxo path
+Every amount, one path (`issueInvoice` → `driveAtomicReceive`,
+[`atomic/receive.ts`](src/atomic/receive.ts)):
 
-A Boltz reverse swap can't settle below P2TR dust (330 sats): the vHTLC lockup
-vtxo is sub-dust, arkd marks it `VTXO_RECOVERABLE` and refuses to let the claim
-spend it, so the swap strands. This is the receive-side mirror of the send-side
-sub-dust problem. `createLightningInvoice` would reject or strand it.
+1. We generate the preimage and send only its hash; arkswapd issues a **hold**
+   invoice against it. We reply with that bolt11.
+2. The payer's HTLC is held → arkswapd funds the swap output from its float
+   with exactly `a`.
+3. We verify it locally before revealing anything — below dust the shared
+   4-leaf output and arkswapd's presigned claim split, from dust up the VHTLC's
+   terms (§3b).
+4. We claim, which reveals the preimage; arkswapd settles the hold invoice with
+   it (its harvester does this even if we never call `/receive/settle`).
 
-So `handleOfferRequest` branches on `amount < 330` and calls the atomic sub-dust
-route on Boltz (`POST /v1/swap/receive/init {amount, paymentHash,
-userPubkey, descriptionHash?}`), driven from
-[`atomic_receive.ts`](src/atomic_receive.ts):
+Atomicity: either the preimage is out — then arkswapd can always settle, since
+it sits in our claim — or no claim happens and T passes, arkswapd cancels the
+hold and the payer is never debited. The guarantee doesn't rest on the ASP and
+arkswapd being one operator; from dust up it holds even if they collude (§3b).
+This is what makes a 21-sat zap receive work where other wallets refuse.
 
-1. We generate the preimage and send only its hash; Boltz issues a **hold**
-   invoice against it.
-2. We reply with that bolt11, same as the normal path.
-3. On payment Boltz funds a **shared 4-leaf vtxo** (regular, ≥ dust) and
-   pre-signs the claim. We verify that pre-signature locally before revealing
-   anything.
-4. We claim — which reveals the preimage — taking `a` out of the shared output
-   as a *split*, Boltz's remainder returning to it as one regular vtxo. Boltz
-   settles the hold invoice with the revealed preimage (its own harvester does
-   this even if we never call `/receive/settle`). 1:1, **no swap fee** on this
-   leg.
-
-Atomicity is preserved. Either the preimage is revealed — in which case Boltz
-can always settle, because the preimage is on-chain in our claim witness — or
-the refund locktime T passes with no claim and Boltz cancels the hold, so the
-payer is never debited. There is no state where the payer pays and the vtxo
-doesn't arrive, and none where we hold `a` while the payer gets refunded. The
-guarantee does **not** rest on the ASP and Boltz being one operator (and the
-bridge is neither: it's the standalone user app). This is what makes "21-sat zap
-receive" work where every other wallet refuses.
-
-The received vtxo lands sub-dust (the `recoverable` balance bucket): not
-spendable on its own until a settlement round folds it into a ≥dust vtxo (or a
-cooperative exit), like any sub-dust receive. Expected, not a bug.
-
-CLINK Payment Receipt (kind 21001): there's no Boltz swap to hook
-`onReverseSettled`, so the sub-dust branch persists the ack info in
-`clink_subdust_receipts` (keyed on the invoice payment hash) and
-`reconcileClinkAcks` (boot + 30s, [`offers.ts`](src/clink/offers.ts)) reads the
-local `atomic_swaps` row — `reconcileAtomicReceives` drives it to `settled`, and
-the preimage is ours to begin with, so Boltz is never asked. Settled → publishes
-`{res:ok,preimage}` and deletes the row; a TTL drops never-paid rows. Same
-reconciler also makes the ≥dust ack restart-safe (catches swaps the live
-`onReverseSettled` missed while the bridge was down). Best-effort per spec.
-
-**Status: verified end-to-end on mainnet (2026-07-17)** — noffer sub-dust zap
-received over the atomic path (1 sat), alongside an atomic sub-dust send.
+A sub-dust receive lands as a sub-dust vtxo (the `recoverable` balance bucket):
+not spendable on its own until a settlement round folds it into a ≥ dust vtxo.
+Expected, not a bug.
 
 ### 3b. LN receive of dust+: the VHTLC (F32, 2026-11)
 
@@ -183,16 +154,13 @@ tx-count is a wash (2 vs 2) and batching is symmetric (round batches participant
 Boltz batches claims). Native still wins, for two other reasons:
 
 1. **No Boltz spread** — native pays only miner fees + arkd onboarding intent fee
-   (currently low/unset, like the onchain-output fee — see `FEE_MODEL.md`).
+   (the operator's arkd charges nothing for onboarding — see `FEE_MODEL.md`).
 2. **Funds-flow** — native consolidates the onchain BTC into **arkd's pool**
    (good for round operations, unilateral-exit backing, and liquidity), whereas
    Boltz puts the BTC in Boltz's own wallet and drains Boltz's Ark liquidity to
    hand out the VTXO.
 
-Note: a Boltz onboarding does *not* add a new liquidity requirement — Boltz needs
-Ark liquidity anyway for LN→Ark reverse swaps (it hands the user a VTXO from that
-same pool). So the deciding factor is spread + where the onchain funds land, not
-liquidity setup.
+So the deciding factor is the spread and where the onchain funds land.
 
 UX consequence: an onchain deposit is **not instant** — it needs confirmations
 and a settlement round before it shows as a VTXO. Surface it as "boarding /
@@ -240,6 +208,6 @@ address.
 | send: VTXO→onchain | offboard, **1 onchain**, arkd liquidity, needs round | `arkToBtc`, 2 onchain (BTC lockup + user claim) + spread | tx-count (1 vs 2) |
 | receive: onchain→VTXO | boarding, 2 onchain (fund + round) | `btcToArk`, 2 onchain (user fund + Boltz claim) + spread | spread + funds land in arkd-wallet (tx-count is a wash) |
 
-Boltz chain swaps are HTLC-based, ~4 txs total (2 onchain + 2 offchain Ark-side),
-atomic via preimage. We keep Boltz for ARK↔LN only and leave its onchain wallet
-unfunded, so chain swaps don't fire in practice anyway.
+Chain swaps are HTLC-based, ~4 txs total (2 onchain + 2 offchain Ark-side),
+atomic via preimage. The bridge has no chain-swap provider (its Lightning,
+arkswapd, swaps against LN only), so native is also the only route there is.

@@ -350,7 +350,7 @@ async function main(): Promise<void> {
       // Atomic swaps (every receive, sub-dust sends) live on arkswapd; without
       // a configured Lightning block there is nothing to drive them against.
       const arkswapdUrl = lightning?.arkswapdUrl
-      // A swap that has to go on chain (F32_VHTLC_PLAN: R1/R5 receives, S4 sends)
+      // A swap that has to go on chain (PROTOCOL.md: R1/R5 receives, S4 sends)
       // is unrolled and swept by the same exit engine as any vault vtxo.
       const startExit = (txid: string, vout: number): void => ensureExitEngine(privateKey).startExit(txid, vout)
       const atomicDeps = arkswapdUrl
@@ -569,7 +569,7 @@ async function main(): Promise<void> {
       runAutoRefreshPass()
       autoRefreshInterval = setInterval(runAutoRefreshPass, 10 * 60_000)
 
-      // Exit-proof mirroring (EXIT_PLAN #04/#05): keep the vault able to
+      // Exit-proof mirroring (docs/archive/EXIT_PLAN.md #04/#05): keep the vault able to
       // unilaterally exit every live vtxo after the ASP dies. Triggers: a
       // boot reconcile now, the wallet's funds subscription (fires for
       // incoming AND outgoing activity), and the service's own slow poll as
@@ -670,7 +670,7 @@ async function main(): Promise<void> {
     }
   }
 
-  // Boot-path wrapper (EXIT_PLAN #07): the ASP being down must not
+  // Boot-path wrapper (docs/archive/EXIT_PLAN.md #07): the ASP being down must not
   // keep the bridge from starting — that is exactly when the operator needs
   // the exit tab. Any bootReady failure lands in mode:'degraded' (vault +
   // esplora + nsec-derived onchain wallet still work, no ASP required) and

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { ChainTxType, type ChainTx } from '@arkade-os/sdk'
 import { danglingEntries } from './chain_order'
 
-// Offline half of unilateral exit (EXIT_PLAN.md §3). While the ASP is alive,
+// Offline half of unilateral exit (docs/archive/EXIT_PLAN.md §3). While the ASP is alive,
 // ProofSync mirrors every live vtxo's pre-signed tx chain into the two v10
 // tables; when the ASP is gone the exit engine reads ONLY from here (plus
 // esplora). Nothing in this module touches the network, the Wallet object,
@@ -33,7 +33,7 @@ export interface VaultProofTx {
  * atomic-swap shared vtxos — they live at a script address the wallet never
  * lists, so they're captured explicitly at funding time, deleted by the swap
  * code on terminal states, and skipped by the disappearance GC (which would
- * otherwise false-flag them every pass). ATOMIC_SUBDUST_PLAN.md §8 2026-07-16.
+ * otherwise false-flag them every pass). docs/archive/ATOMIC_SUBDUST_PLAN.md §8 2026-07-16.
  */
 export type VaultVtxoSource = 'wallet' | 'atomic'
 

@@ -4,7 +4,7 @@ import { Transaction, scriptFromTapLeafScript, type Identity, type TapLeafScript
 // Spending an unrolled swap output on chain through one of its leaves: the
 // VHTLC's unilateralClaim (receiver + preimage, after d_c) or its
 // unilateralRefundWithoutReceiver (sender, after d_s) — the paths F32 was about
-// (F32_VHTLC_PLAN §7). The output is an ordinary taproot output by then; only
+// (PROTOCOL.md, on-chain enforcement). The output is an ordinary taproot output by then; only
 // the leaf's CSV (nSequence) and, for the claim, the preimage matter.
 //
 // scure's finalize can't place a condition witness, so a preimage leaf is laid

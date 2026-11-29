@@ -1,7 +1,7 @@
 import { VHTLC, type TapLeafScript } from '@arkade-os/sdk'
 import { AtomicVtxoScript } from './script'
 
-// One swap, two possible scripts (F32_VHTLC_PLAN.md §4): dust+ rides the SDK's
+// One swap, two possible scripts (arkswap-core PROTOCOL.md): dust+ rides the SDK's
 // VHTLC, sub-dust the 4-leaf AtomicVtxoScript. The swap flow only ever asks for
 // a leaf by its ROLE, and the roles line up one to one:
 //

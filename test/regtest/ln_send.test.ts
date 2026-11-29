@@ -112,7 +112,7 @@ describe.skipIf(!ARKSWAPD_URL)('LN send core on regtest', () => {
     expect(r.preimage).toBe(res.preimage)
     expect(r.fees_paid_msat).toBe(25_000) // ceil(5,000 × 0.5%)
     expect(res.fees_paid).toBe(25_000)
-    // dust+ rides the VHTLC (F32_VHTLC_PLAN): its delays are on the row, no presig.
+    // dust+ rides the VHTLC (PROTOCOL.md): its delays are on the row, no presig.
     const swap = db
       .query<{ vhtlc: string | null; presigs_json: string | null; state: string }, [string]>(
         `SELECT vhtlc, presigs_json, state FROM atomic_swaps WHERE payment_hash = ?`,

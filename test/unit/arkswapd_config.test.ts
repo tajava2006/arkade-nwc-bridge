@@ -103,7 +103,7 @@ describe('parseConfig', () => {
   })
 })
 
-describe('parseConfig — chain backend (F32_VHTLC_PLAN §7)', () => {
+describe('parseConfig — chain backend (PROTOCOL.md, on-chain enforcement)', () => {
   test('absent: no executor (main warns the on-chain paths go unenforced)', () => {
     expect(parseConfig(minimal()).config.chain).toBeUndefined()
   })

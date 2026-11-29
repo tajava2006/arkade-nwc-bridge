@@ -28,7 +28,7 @@ import { startExitEngine, type ExitEngine } from '../../src/exit/engine'
 import { getExitOp } from '../../src/exit/ops'
 import { getVaultVtxo } from '../../src/exit/vault'
 
-// The operator censors (F32_VHTLC_PLAN §5): arkd takes everything but the
+// The operator censors (PROTOCOL.md, timing): arkd takes everything but the
 // one transaction that would settle the user's side. A proxy in front of arkd
 // refuses /v1/tx/submit on cue; the bridge runs its real code against it.
 //   R1 — a receive's claim is refused. At the R1 deadline the bridge claims on

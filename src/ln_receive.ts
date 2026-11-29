@@ -79,7 +79,7 @@ export interface IssuedInvoice {
  * offers, NWC make_invoice). Atomic either way it ends: the preimage is
  * revealed only by our claim, so either the payer is settled and the vtxo is
  * ours, or T passes and arkswapd refunds the payer — never debited without
- * the vtxo arriving (ATOMIC_SUBDUST_PLAN.md §3).
+ * the vtxo arriving (docs/archive/ATOMIC_SUBDUST_PLAN.md §3).
  *
  * Any new LN receive entry point MUST go through here.
  */

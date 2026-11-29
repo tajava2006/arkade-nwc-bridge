@@ -24,7 +24,7 @@ import {
   type VaultVtxoSnapshot,
 } from './vault'
 
-// ProofSync = the normal-mode half of unilateral exit (EXIT_PLAN §3): while
+// ProofSync = the normal-mode half of unilateral exit (docs/archive/EXIT_PLAN.md §3): while
 // the ASP is alive, mirror every live vtxo's pre-signed chain into the vault
 // so the exit engine never needs the ASP again. One call = one full pass:
 //   diff live vtxos against the vault → fetch chains (paged) for the rest →
@@ -181,7 +181,7 @@ function toSnapshot(v: ExtendedVirtualCoin, chain: ChainTx[]): VaultVtxoSnapshot
 /**
  * One-shot capture of a single vtxo the wallet does NOT own — an atomic
  * swap's shared vtxo lives at a custom script address, so the wallet-driven
- * passes above never see it (ATOMIC_SUBDUST_PLAN.md §8: today's gap is
+ * passes above never see it (docs/archive/ATOMIC_SUBDUST_PLAN.md §8: today's gap is
  * invisibility, not quarantine). Same fetch/store machinery as a pass, no GC.
  * Best-effort by contract: the caller treats a throw/incomplete result as a
  * degraded safety mirror, never as a swap failure.

@@ -111,7 +111,7 @@ const float = new FloatRenewer({
   thresholdSecs: floatThresholdSecs,
   log,
 })
-// The VHTLC's on-chain paths (F32_VHTLC_PLAN §7): without a chain backend an
+// The VHTLC's on-chain paths (PROTOCOL.md, on-chain enforcement): without a chain backend an
 // unrolled VHTLC is not enforced — the script still guards it, nobody acts.
 let onchain: OnchainExecutor | undefined
 let chainProvider: OnchainProvider | undefined

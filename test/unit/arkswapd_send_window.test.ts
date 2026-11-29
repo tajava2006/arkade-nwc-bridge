@@ -7,7 +7,7 @@ import {
   type SendWindowConfig,
 } from '../../packages/arkswapd/send_window.ts'
 
-// Per-invoice T sizing (ATOMIC_SUBDUST_PLAN.md §12). T is simultaneously the
+// Per-invoice T sizing (docs/archive/ATOMIC_SUBDUST_PLAN.md §12). T is simultaneously the
 // funder's worst-case lock AND the LN cltv budget, so the only safe direction
 // for an unknown answer is the full configured window.
 

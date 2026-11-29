@@ -4,7 +4,7 @@ import { assertTransition, isTerminal, type AtomicSwapState } from 'arkswap-core
 import type { AtomicPresig } from 'arkswap-core'
 import type { VhtlcDelays } from 'arkswap-core'
 
-// Persistent store for in-flight atomic swaps (ATOMIC_SUBDUST_PLAN.md §3.4).
+// Persistent store for in-flight atomic swaps (docs/archive/ATOMIC_SUBDUST_PLAN.md §3.4).
 // Pre-signatures, the preimage, and swap state MUST survive a restart — losing
 // them strands the swap (can't refund, can't settle). payment_hash is UNIQUE so
 // the same invoice can't be swapped twice.

@@ -239,7 +239,7 @@ describe.skipIf(!ARKD_URL || !CERT || !MACAROON)('arkswapd send endpoints on reg
     await waitFor(`a ${value}-sat coin`, async () => (await funder.ownVtxos()).find((v) => v.value === value))
   }
 
-  // Dust+ rides the VHTLC (F32_VHTLC_PLAN): the VHTLC holds exactly a + fee,
+  // Dust+ rides the VHTLC (PROTOCOL.md): the VHTLC holds exactly a + fee,
   // the change comes back in the funding tx, and the claim needs no presig.
   test('dust+ VHTLC: pays 100,000, claims the whole a + fee alone; the change came back in the funding tx', async () => {
     await bigCoin(150_000)

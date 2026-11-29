@@ -8,7 +8,7 @@ when it only did sub-dust). The protocol it speaks lives in
 [`packages/arkswap-core`](../arkswap-core) — the same code the bridge imports,
 so the two ends cannot drift. Two scripts, picked by amount (`usesVhtlc`):
 
-- **dust and above: the SDK's VHTLC** (operator workspace `F32_VHTLC_PLAN.md`).
+- **dust and above: the SDK's VHTLC** (`packages/arkswap-core/PROTOCOL.md`).
   Both sides have a unilateral leaf — the receiver claims on chain with the
   preimage after d_c, the sender takes it back alone after d_s > d_c — so
   neither side can keep both the payment and the coin, and an operator that
@@ -16,7 +16,7 @@ so the two ends cannot drift. Two scripts, picked by amount (`usesVhtlc`):
   other's timeouts before it commits. The windows budget for an unroll of up to
   20 levels; a deeper funding coin is still used, and its on-chain fallback is
   then best-effort (no depth cap — a cap failed swaps between refreshes).
-- **below dust: the 4-leaf shared vtxo** of `ATOMIC_SUBDUST_PLAN.md`, presigned
+- **below dust: the 4-leaf shared vtxo** of `docs/archive/ATOMIC_SUBDUST_PLAN.md`, presigned
   claim/cancel pairs and a split delta (a VHTLC output below dust can't exist).
   Its claimer has no unilateral path: a funder who unrolls mid-payment keeps
   up to `a` — less than dust, and less than the unroll's own CPFPs.
@@ -294,22 +294,19 @@ or `esplora` (`{ "url": … }`; must name spenders, as mempool.space does). The
 bitcoind password lives in its own file, read at boot. Optional, but without it
 the VHTLC's on-chain paths go unenforced.
 
-### Knobs carried over from the Boltz fork
+### Knobs (`swap` block)
 
-The defaults are the tuned mainnet values from the old `boltz.conf` `[ark]`
-block, not the fork's code defaults (its 1800s send window left every
-multi-hop route NO_ROUTE).
+Defaults are the tuned mainnet values. How each couples to the rest of the
+stack (arkd's gap, the bridge's refresh window) is the operator workspace's
+`SETTINGS.md`.
 
-| boltz.conf `[ark]` | arkswapd | default | meaning |
-|---|---|---|---|
-| `subdustSendWindow` | `subdust.sendWindowSecs` | 324000 (90h) | ceiling of the send refund locktime T. T is sized per invoice from a `queryRoutes` measurement, and falls back to this value when the measurement fails. Also bounds the LN pay budget: `cltvLimit = (T − payMargin) / blockTime` |
-| `subdustReceiveWindow` | `subdust.receiveWindowSecs` | 21600 (6h) | receive refund locktime T and hold-invoice expiry. Final CLTV = `⌈window / blockTime⌉ + 18` |
-| `subdustPayMargin` | `subdust.payMarginSecs` | 600 | send: no new LN pay starts within this many seconds of T. Receive: a funding input must outlive T by this much |
-| `subdustBlockTime` | `subdust.blockTimeSecs` | 600 | seconds per block for the cltv ⇄ time conversion |
-| `subdustSendFeePercent` | `subdust.sendFeePercent` | 0.5 | send fee, `feeSats = ⌈a × pct / 100⌉`, taken in the claim split |
-| `subdustRestUrl` | `arkdUrl` | — (required) | arkd REST endpoint |
-| `subdustSignerKey` | `keyPath` | — (required) | the key now lives in its own file; it is no longer the fulmine wallet key |
-| `subdustSelfExitDelay` | *(removed)* | — | only existed because the key was shared with fulmine, whose client lib hardcodes a 605184 exit delay. A dedicated key follows arkd's advertised delay |
+| key | default | meaning |
+|---|---|---|
+| `sendWindowSecs` | 324000 (90h) | ceiling of the send's T. T is sized per invoice from a `queryRoutes` measurement (route + 36 blocks, at least 1 h) and falls back to this when the measurement fails. Bounds the LN pay budget: `cltvLimit = (T − payMargin) / blockTime`. Above the bridge's 96 h the bridge refuses the offer |
+| `receiveWindowSecs` | 21600 (6h) | how long a receive's invoice stays payable. The VHTLC's T adds the claim window to it (PROTOCOL.md R1); a sub-dust receive's T is this. The float renewal threshold derives from it |
+| `payMarginSecs` | 600 | send: no new LN pay starts within this many seconds of T. Sub-dust receive: a funding input must outlive T by this much |
+| `blockTimeSecs` | 600 | seconds per block for the cltv ⇄ time conversion of the LN budget |
+| `sendFeePercent` | 0.5 | send fee, `feeSats = ⌈a × pct / 100⌉`, frozen at init, added to arkswapd's output; routing is paid out of it |
 
 Boot-time checks:
 

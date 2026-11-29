@@ -1,5 +1,5 @@
 // Per-invoice sizing of T, the atomic sub-dust send's refund locktime
-// (ATOMIC_SUBDUST_PLAN.md §12).
+// (docs/archive/ATOMIC_SUBDUST_PLAN.md §12).
 //
 // T used to be a flat `subdustSendWindow` (then 72h) for every invoice,
 // because T is also the LN cltv budget: sendFund pays with

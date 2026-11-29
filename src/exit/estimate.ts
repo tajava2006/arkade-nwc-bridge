@@ -10,7 +10,7 @@ import {
 import { getProofPsbts, getVaultVtxo, proofTxidsOf } from './vault'
 import { danglingEntries } from './chain_order'
 
-// Exit cost, computed offline from the vault (EXIT_PLAN #11): the stored
+// Exit cost, computed offline from the vault (docs/archive/EXIT_PLAN.md #11): the stored
 // PSBTs are finalized in memory with the exact rules Unroll.Session applies,
 // so per-tx vsizes are measurements, not guesses — the #13 stepper shows the
 // same numbers per step and they sum to this estimate. The verdict feeds §1's

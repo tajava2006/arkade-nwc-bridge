@@ -31,7 +31,7 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 }
 
 
-// S1 (F32_VHTLC_PLAN §5.3) as an attack, end to end: a funder funds a dust+
+// S1 (PROTOCOL.md S1–S4) as an attack, end to end: a funder funds a dust+
 // send's VHTLC, makes arkswapd pay its own hold invoice, unrolls the VHTLC
 // while holding the HTLC, then settles — the preimage reaches arkswapd, but
 // arkd won't co-sign a claim of an unrolled vtxo. The on-chain executor takes

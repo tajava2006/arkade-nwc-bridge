@@ -1,6 +1,6 @@
 import { canRecoverOnchain, canSpendOffchain, type VirtualCoin } from '@arkade-os/sdk'
 
-// Funding-input eligibility (ATOMIC_SUBDUST_PLAN.md §3.5). The funder spends one
+// Funding-input eligibility (PROTOCOL.md). The funder spends one
 // regular vtxo into the shared 4-leaf output. It must be:
 //   - regular (≥ dust) — arkd rejects sub-dust/swept vtxos as inputs
 //     (VTXO_RECOVERABLE, §2.3), so a recoverable coin can't fund.

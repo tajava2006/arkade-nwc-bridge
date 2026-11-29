@@ -17,7 +17,7 @@ export const ANCHOR_SCRIPT_HEX = '51024e73' // zero-value P2A, same bytes arkd e
 // tapKeySig for TREE entries (a p2tr keyspend signature doubles as one).
 // Built from a deterministic key so engine-level tests can drive the actual
 // SDK session over synthetic vaults instead of mainnet dumps (which must
-// never be committed — EXIT_PLAN §6 fixture privacy).
+// never be committed — docs/archive/EXIT_PLAN.md §6 fixture privacy).
 export interface SignedExitFixture {
   /** key that owns the vtxo (signs the exit-path sweep) */
   identity: SingleKey

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite'
 import type { IndexerProvider, Outpoint, VtxoChain } from '@arkade-os/sdk'
 import { getProofPsbts, getVaultVtxo } from './vault'
 
-// The offline stand-in for the ASP's indexer (EXIT_PLAN §2.1): Unroll.Session
+// The offline stand-in for the ASP's indexer (docs/archive/EXIT_PLAN.md §2.1): Unroll.Session
 // re-fetches each PSBT via getVirtualTxs at every step, and that is the ONLY
 // indexer method the whole unroll path touches — so serving it from the vault
 // makes the SDK's session work with the ASP dead, no reimplementation.

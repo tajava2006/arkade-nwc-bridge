@@ -6,7 +6,7 @@ import { RENEW_WINDOW_LABEL } from './send'
 // an Ark wallet with money. The rule of the page: where a guarantee has a
 // sharp edge, the edge is stated — a self-custody claim that rounds up is
 // worth less than no claim at all. Deep dives live in the design docs
-// (EXIT_DESIGN.md, ATOMIC_SUBDUST_PLAN.md); this page is the honest summary.
+// (EXIT_DESIGN.md, docs/archive/ATOMIC_SUBDUST_PLAN.md); this page is the honest summary.
 
 export function faqView(): RawHtml {
   return layout({

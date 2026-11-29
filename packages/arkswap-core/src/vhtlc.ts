@@ -2,7 +2,7 @@ import { VHTLC, type RelativeTimelock } from '@arkade-os/sdk'
 import { SwapDirection } from './params'
 import { ripemd160 } from './script'
 
-// Dust+ swaps on the SDK's standard VHTLC (my-server F32_VHTLC_PLAN.md, D12):
+// Dust+ swaps on the SDK's standard VHTLC (arkswap-core PROTOCOL.md):
 // the receiver has a unilateral leaf (preimage + CSV d_c) that matures before
 // the sender's (CSV d_s), so a swap pushed on chain still pays the side that
 // holds the preimage. Sub-dust stays on the 4-leaf script (script.ts).

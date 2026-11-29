@@ -10,7 +10,7 @@ import { resumeAtomicSends, type AtomicSendDeps } from '../../src/atomic/send'
 import { openDatabase } from '../../src/db'
 import { createOrRestartExitOp, setExitOpState, SWAP_EXIT_RETRY_SECS } from '../../src/exit/ops'
 
-// A send the exit engine took on chain (F32_VHTLC_PLAN S4) is reconciled from
+// A send the exit engine took on chain (PROTOCOL.md S4) is reconciled from
 // its exit op, not from an offchain refund: swept → refunded, a failed exit is
 // restarted (with a backoff), and arkswapd turning up with a preimage that
 // opens the hash books the send as paid. The full bridge schema, since the

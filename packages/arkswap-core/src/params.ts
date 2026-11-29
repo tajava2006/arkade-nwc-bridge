@@ -1,6 +1,6 @@
 import type { AtomicScriptKeys } from './script'
 
-// Swap parameters + direction↔role mapping (ATOMIC_SUBDUST_PLAN.md §3.3).
+// Swap parameters + direction↔role mapping (PROTOCOL.md).
 // One struct drives both directions; only who plays funder/claimer flips.
 
 export enum SwapDirection {

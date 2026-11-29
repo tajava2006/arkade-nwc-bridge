@@ -19,14 +19,14 @@ export const NETWORK: Network = 'bitcoin'
 export const ARK_SERVER_URL = 'https://ark.hoppe-relay.it.com'
 
 // Esplora endpoints, priority-ordered — the wallet's onchain view and the
-// unilateral-exit path's only onchain dependency (EXIT_PLAN.md). Pinned here
+// unilateral-exit path's only onchain dependency (docs/archive/EXIT_PLAN.md). Pinned here
 // instead of letting the SDK derive its default from ASP info: the exit path
 // exists for the ASP-dead case, so it can't inherit anything from getInfo,
 // and the same URLs feed Wallet.create so normal-mode and exit-mode agree on
 // chain state. mempool.space first — exit is the ASP-adversarial scenario, so
 // infrastructure independent of the Ark ecosystem beats the SDK default
 // (mempool.arkade.sh, Ark Labs operated). Both relay bitcoind submitpackage
-// via POST /txs/package (probed 2026-07-04, EXIT_PLAN §7 #01) — a hard
+// via POST /txs/package (probed 2026-07-04, docs/archive/EXIT_PLAN.md §7 #01) — a hard
 // requirement: zero-fee pre-signed txs can only enter a mempool inside a
 // 1P1C package. A self-hosted mempool instance slots in ahead of these via
 // the data/config.json `esploraUrls` override.

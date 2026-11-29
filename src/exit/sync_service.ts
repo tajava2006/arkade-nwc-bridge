@@ -13,7 +13,7 @@ import type { NotifyFn } from '../nostr/notifier'
 //     follow-up (the pass re-reads the full live set, so N queued triggers
 //     and 1 are equivalent).
 //   - escalating retry while the last pass reported gaps — right after a
-//     settle the indexer may not serve the fresh PSBTs yet (EXIT_PLAN §7
+//     settle the indexer may not serve the fresh PSBTs yet (docs/archive/EXIT_PLAN.md §7
 //     #02: availability lag unmeasured, absorbed by generic backoff).
 //   - slow reconcile poll as the safety net for events the subscription
 //     missed (요구 7's "내가 트리거했든 아니든").

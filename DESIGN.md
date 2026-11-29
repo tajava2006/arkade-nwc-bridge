@@ -17,12 +17,11 @@ Lightning experience without running a Lightning node.
 
 The Lightning side is handled by the Ark server operator's own atomic
 swap service over [Ark Protocol](https://github.com/arkade-os/ts-sdk)
-VTXOs: `arkswapd` (`packages/arkswapd/`, the shared-vtxo protocol in
-[ATOMIC_SUBDUST_PLAN.md](ATOMIC_SUBDUST_PLAN.md)), both directions, any
-amount. Until 2026-11 this was Boltz submarine/reverse swaps; an intent
-solver carried dust+ sends for a short while before arkswapd took every
-amount (D11). The migration record is the operator workspace's
-`SOLVER_MIGRATION_PLAN.md`.
+VTXOs: `arkswapd` (`packages/arkswapd/`), both directions, any amount —
+from dust up on the SDK's VHTLC, below dust on a 4-leaf shared vtxo; the
+protocol is [packages/arkswap-core/PROTOCOL.md](packages/arkswap-core/PROTOCOL.md).
+Until 2026-11 this was Boltz submarine/reverse swaps; the migration record is
+the operator workspace's `archive/SOLVER_MIGRATION_PLAN.md`.
 
 Target user: someone who can keep a personal server (or laptop) up
 24/7 but doesn't want to run a Lightning node + manage inbound
@@ -245,12 +244,13 @@ point only adds its own bookkeeping.
 2. `issueInvoice` — every amount: generate the preimage, POST
    `/v1/swap/receive/init` to arkswapd with our payment hash; it
    mints a **hold** invoice (503 when its float cannot fund the amount — no
-   unpayable invoice is ever issued). On payment arkswapd funds a shared
-   4-leaf vtxo and pre-signs the claim; we verify it and claim `a` out of
-   that output, revealing the preimage arkswapd needs to settle. Atomic in
-   both directions — see [ATOMIC_SUBDUST_PLAN.md](ATOMIC_SUBDUST_PLAN.md).
-   (A solver's hold invoice was the alternative above dust; it has no
-   description hash, so zaps would lose their NIP-57 receipts — D10.)
+   unpayable invoice is ever issued). On payment arkswapd funds the swap
+   output with `a` — a VHTLC from dust up, below dust a shared 4-leaf vtxo
+   with a presigned claim split — we check its terms (`checkReceiveBeforeClaim`)
+   and claim, revealing the preimage arkswapd needs to settle
+   ([PROTOCOL.md](packages/arkswap-core/PROTOCOL.md)). The hold invoice can
+   carry a description hash, which is why every receive goes this way (D10:
+   zaps keep their NIP-57 receipts).
 3. Write a pending `transactions` row with `amount_msat` = the BOLT11
    nominal (exactly what the client asked for — the invoice is never
    inflated), `fees_paid_msat` = 0 (receives are 1:1), `swap_id` NULL —
@@ -273,16 +273,17 @@ point only adds its own bookkeeping.
 3. Insert pending `transactions` row with `amount_msat = invoiceMsat`
    — the BOLT11 nominal, final from the start.
 4. `sendLightning` (`src/ln_send.ts`, shared with the dashboard LN rail):
-   the atomic send against arkswapd, any amount: fund a shared 4-leaf
-   vtxo whole-input (coins chosen by our exit-cost-aware selector), hand
-   it a pre-signed claim it can only take by paying. A failed payment is
-   unwound at once through the cooperative cancel leaf; the T refund is
-   the backstop. Too few eligible coins (a + fee + dust) is refused before
-   anything moves (INSUFFICIENT_BALANCE).
+   the atomic send against arkswapd, any amount: fund the swap output with
+   `a + fee` (coins chosen by our exit-cost-aware selector) — a VHTLC
+   arkswapd can only claim with the preimage from dust up, below dust a
+   shared 4-leaf vtxo with a presigned claim split. A failed payment is
+   unwound at once through the cooperative cancel; the T refund and, past
+   that, our own on-chain leaf are the backstops. Too few eligible coins is
+   refused before anything moves (INSUFFICIENT_BALANCE).
 5. On success: `fees_paid_msat = paidMsat − invoiceMsat`, `amount_msat`
    stays the nominal, and `connections.spent_msat` gains `paidMsat` in the
    same sqlite transaction (`settleOutgoing`, `src/ln_ledger.ts`). On an
-   outcome that is not yet known (arkswapd holding the presigs without
+   outcome that is not yet known (arkswapd holding the funding without
    answering) the row **stays pending** — the money may still move — and
    the client gets INTERNAL "do not retry". The atomic reconcile settles
    it later; it runs at boot too, so a payment interrupted by a restart is

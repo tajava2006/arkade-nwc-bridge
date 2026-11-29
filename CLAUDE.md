@@ -138,7 +138,7 @@ src/
     make_invoice.ts          — invoice via the shared LN-receive core
                                (ln_receive.ts, same core as the CLINK noffer):
                                an atomic receive on arkswapd for any amount,
-                               1:1 (ATOMIC_SUBDUST_PLAN.md)
+                               1:1 (packages/arkswap-core/PROTOCOL.md)
     pay_invoice.ts           — via ln_send.ts (atomic, any amount);
                                amount stays the invoice nominal, fees_paid =
                                our cost; an unresolved outcome leaves the row
@@ -329,7 +329,7 @@ row exists. Logs go to stdout; when running in background pipe to
   the SDK bumps its own pins. (`@noble/hashes` 2.0.1 also
   sits in the tree via nostr-tools — off the ark signing path, left alone.)
 - **dust+ swaps ride the VHTLC; only sub-dust trusts the funder.** Since
-  F32 (operator workspace `F32_VHTLC_PLAN.md`) a swap of dust or more uses the
+  F32 (`packages/arkswap-core/PROTOCOL.md`) a swap of dust or more uses the
   SDK VHTLC — both sides have a unilateral leaf, and both check the other's
   timeouts (`checkSendOffer` / `checkReceiveBeforeClaim` in
   `packages/arkswap-core/src/vhtlc.ts`) before committing. Below dust the 4-leaf script
@@ -431,5 +431,11 @@ row exists. Logs go to stdout; when running in background pipe to
   Unroll.Session reuse via the stub indexer, per-vtxo execution, CPFP/sweep
   from the nsec P2TR, the /exit tab* → [EXIT_DESIGN.md](EXIT_DESIGN.md); the
   code is under `src/exit/` + `src/web/views/exit*`. Implementation planning,
-  spike results, and the regtest drill are in [EXIT_PLAN.md](EXIT_PLAN.md).
+  spike results, and the regtest drill are in [docs/archive/EXIT_PLAN.md](docs/archive/EXIT_PLAN.md).
+- *the swap protocol itself (both scripts, the timing rules C0–R5, who can
+  do what on chain, accepted limits)* →
+  [packages/arkswap-core/PROTOCOL.md](packages/arkswap-core/PROTOCOL.md);
+  the arkswapd operator CLI → [packages/arkswapd/README.md](packages/arkswapd/README.md).
+- *finished plans and audits (how a feature got here)* → `docs/archive/`
+  — history, not the current design.
 - *why a decision was made* → [DESIGN.md](DESIGN.md) §2 / §6 / §9.

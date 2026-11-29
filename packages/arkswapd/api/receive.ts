@@ -39,7 +39,7 @@ import { FloatLock } from '../float.ts'
 // float. The user claims with the preimage; we settle the hold invoice with
 // it. Request/response shapes are the Boltz fork's.
 //
-// Two scripts (F32_VHTLC_PLAN.md, D12). a ≥ dust rides the SDK's VHTLC: we
+// Two scripts (arkswap-core PROTOCOL.md). a ≥ dust rides the SDK's VHTLC: we
 // fund exactly a (change back to us in the funding tx), there is no presig,
 // and the user's unilateralClaim leaf beats our own — so neither we nor the
 // arkd signer can take a payment the user has proved. Its T and the hold

@@ -10,7 +10,7 @@ architecture; this file is the *why* for the exit feature specifically.
 SDK behavior below was verified against `@arkade-os/sdk` dist source and the
 `../ts-sdk` clone (function names cited; line numbers are version-specific, so
 they're orientation, not contract). The implementation planning record —
-subtask breakdown, spike results, measurements — is [EXIT_PLAN.md](EXIT_PLAN.md).
+subtask breakdown, spike results, measurements — is [docs/archive/EXIT_PLAN.md](docs/archive/EXIT_PLAN.md).
 
 ## 0. What unilateral exit means
 
@@ -227,7 +227,7 @@ claimer's key — never verifiable as ours), and the swap lifecycle deletes the
 row on terminal states. The uexit leaf is a standard CSV exit path, so the
 engine unrolls/sweeps it with no special casing — economics permitting (V is
 ~a+dust; a solo sweep won't clear the dust floor, a batched ride-along will).
-Rationale + the full operator Q&A: `ATOMIC_SUBDUST_PLAN.md` §8 (2026-07-16).
+Rationale + the full operator Q&A: `docs/archive/ATOMIC_SUBDUST_PLAN.md` §8 (2026-07-16).
 
 **Exit readiness is a first-class dashboard citizen** because proof freshness
 *is* exit possibility: if the ASP dies after the last sync, VTXOs received in
@@ -406,7 +406,7 @@ settled to the replacement txid.
 ### 5b. Swap VHTLCs (F32, 2026-11)
 
 A dust+ Lightning swap rides the SDK VHTLC (operator workspace
-`F32_VHTLC_PLAN.md`), and two of its outcomes need this engine, started by the
+`PROTOCOL.md`), and two of its outcomes need this engine, started by the
 swap reconcilers rather than the operator (`startExit` in the atomic deps):
 
 - **receive, claim not landing** — the bridge is the VHTLC's receiver. Its
@@ -566,10 +566,10 @@ bitcoind `submitpackage` RPC.
 - Full onchain drill (the one broadcast path unit tests can't cover): the
   regtest environment — bitcoin core + arkd + esplora brought up locally, bridge
   attached via `data/config.json`, driven from the browser at localhost:4282.
-  See EXIT_PLAN.md #15. Mainnet fixture dumps are never committed (they identify
-  the wallet — EXIT_PLAN §6); committed fixtures are synthetic or regtest-sourced.
+  See docs/archive/EXIT_PLAN.md #15. Mainnet fixture dumps are never committed (they identify
+  the wallet — docs/archive/EXIT_PLAN.md §6); committed fixtures are synthetic or regtest-sourced.
 
-## 11. Final send — the last mile (EXIT_PLAN #17)
+## 11. Final send — the last mile (docs/archive/EXIT_PLAN.md #17)
 
 Everything the exit produces lands on the nsec-derived fuel P2TR. That address
 is already beyond the ASP's reach, but its key lives in the bridge — a user who

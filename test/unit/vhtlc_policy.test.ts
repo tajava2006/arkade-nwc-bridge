@@ -23,7 +23,7 @@ import {
   receiveFundingLifeSecs,
 } from '../../src/atomic'
 
-// The VHTLC timing rules (my-server F32_VHTLC_PLAN.md §5). Each attack named in
+// The VHTLC timing rules (PROTOCOL.md, timing). Each attack named in
 // the plan is an inequality; these tests pin that the timeouts we propose
 // satisfy it and that the other side's check refuses terms that break it.
 

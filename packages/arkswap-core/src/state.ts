@@ -1,6 +1,6 @@
 import { SwapDirection } from './params'
 
-// Bridge-side swap state machine (ATOMIC_SUBDUST_PLAN.md §3.4). The bridge is F
+// Bridge-side swap state machine (PROTOCOL.md). The bridge is F
 // on send (funds + presigns, refunds after T) and C on receive (holds the
 // preimage, claims, drives settle). These are the bridge's own states; arkswapd
 // runs its mirror on pg (#08/#09). Pure logic — no DB, no network.
@@ -82,7 +82,7 @@ export function assertTransition(direction: SwapDirection, from: AtomicSwapState
   }
 }
 
-// ── boot resume (ATOMIC_SUBDUST_PLAN.md §3.4 "부팅 재개") ──────────────────────
+// ── boot resume (PROTOCOL.md) ──────────────────────
 // On boot the bridge resumes each non-terminal swap. Send: refund after T,
 // otherwise keep polling arkswapd. Receive: retry the claim, then the settle call;
 // wait out arkswapd's refund on the miss path.

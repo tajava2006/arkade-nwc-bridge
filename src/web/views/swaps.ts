@@ -5,7 +5,7 @@ import type { AtomicSwapRow } from '../../atomic'
 import { isTerminal } from '../../atomic'
 
 // Swap monitor: every Lightning swap is an atomic swap on arkswapd, both
-// directions, any amount (ATOMIC_SUBDUST_PLAN.md #13, D11). Swaps are
+// directions, any amount (docs/archive/ATOMIC_SUBDUST_PLAN.md #13, D11). Swaps are
 // initiated over NWC/CLINK or /send, not here — this page is for watching
 // in-flight ones and pulling the manual refund lever on a send whose T has
 // passed.

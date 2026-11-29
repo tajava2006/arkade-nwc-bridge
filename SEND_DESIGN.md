@@ -1,19 +1,9 @@
 # SEND_DESIGN.md — bridge-native send
 
-> **2026-11 — Lightning moved off Boltz.** Every Lightning send, any amount,
-> is now the atomic send against the operator's `arkswapd` (`src/ln_send.ts`,
-> D11; an intent solver carried dust+ sends briefly before that). The fee is
-> arkswapd's fixed share (`packages/arkswap-core/src/fees.ts`, read from `/send/fees` for the
-> preview), and the funding is whole coins worth exactly invoice + fee (no
-> change) or at least invoice + fee + dust (the excess back as one coin) — a
-> total in between would strand sub-dust change and is refused. So an LN send
-> empties the wallet when the invoice is `lnDrainInvoiceSat(total, fee%)`, which
-> the /send drain hint shows; at the few totals the rounded-up fee skips (at
-> 0.5%, every 201k + 1) it can't (SM-90). The older "exact drain is
-> structurally impossible" below is Boltz-era. Sections that describe Boltz submarine swaps, `boltz.conf` or
-> `FeesResponse` are history; coin selection, the hot pockets, offboard and
-> consolidate-all are unchanged. Record: the operator workspace's
-> `SOLVER_MIGRATION_PLAN.md` (SM-43, SM-46, SM-81).
+> Lightning is the operator's own **arkswapd**, every amount: the atomic send
+> of `src/ln_send.ts` — dust+ on the VHTLC, below dust on the 4-leaf script
+> (`packages/arkswap-core/PROTOCOL.md`). Until 2026-11 this was Boltz; that
+> history is in the operator workspace's `archive/SOLVER_MIGRATION_PLAN.md`.
 
 The bridge already *spends* through NWC `pay_invoice`, but only on behalf of a
 connected Nostr client. This is the design for a **bridge-native send**: the
@@ -21,8 +11,8 @@ operator moves their own funds straight from the web UI, no NWC client in the
 loop. See [DESIGN.md](DESIGN.md) for the surrounding architecture; this file is
 the *why* for the send feature specifically.
 
-All SDK behavior below was verified against `@arkade-os/sdk` /
-`@arkade-os/boltz-swap` dist source (function names cited; line numbers are
+All SDK behavior below was verified against `@arkade-os/sdk` dist source
+(function names cited; line numbers are
 version-specific so they're given as orientation, not contract). Fee policy
 cross-refs the ASP-side `FEE_MODEL.md`.
 
@@ -37,10 +27,9 @@ cross-refs the ASP-side `FEE_MODEL.md`.
   payment app. Keep it functional, not polished — the polished versions of these
   flows belong in the separate payment app (差별화 자리 #1/#3). Don't over-invest
   in bridge UI.
-- **No per-call `swapProvider`.** `ArkadeSwaps` is already bound to the
-  operator's own Boltz at construction ([`boltz.ts`](src/boltz.ts) →
-  `BoltzSwapProvider({ apiUrl: cfg.boltzApiUrl })`). Reuse the existing `swaps`
-  object and the LN path automatically routes to our own Boltz.
+- **One Lightning core.** The send tab calls `sendLightning`
+  ([`ln_send.ts`](src/ln_send.ts)), the same core NWC `pay_invoice` uses,
+  against `lightning.arkswapdUrl` from `data/config.json`.
 - **Sibling Refresh action** (consolidate-all) lives next to send — see §8. It's
   the only way to mobilize sub-dust / swept VTXOs back into offchain-spendable
   funds without going onchain.
@@ -58,7 +47,7 @@ Classify the pasted destination, then dispatch:
 
 | Destination | Rail | SDK call | Latency / fee |
 |---|---|---|---|
-| bolt11 invoice | Lightning | `swaps.sendLightningPayment({ invoice })` (same as `pay_invoice`) | seconds–minutes, Boltz `swapInFee`, auto-refund on fail |
+| bolt11 invoice | Lightning | `sendLightning(invoice)` — the atomic send on arkswapd (same core as `pay_invoice`) | seconds; arkswapd's fee (0.5%, routing included); a failed payment unwinds at once (cooperative cancel) |
 | Ark address (`isValidArkAddress`) | offchain | `wallet.sendBitcoin({ address, amount })` (`send` is the successor) | instant, **free** (offchain-in/out fee = 0) |
 | onchain address | **collaborative offboard** | `new Ramps(wallet).offboard(addr, feeInfo, amount?)` | one settlement round, arkd `onchain-output` intent fee |
 
@@ -83,12 +72,12 @@ generic wallet pointed at public `boltz.exchange`: it can't assume the ASP wants
 to front offboard liquidity on demand, so it routes through a known liquidity
 provider.
 
-**That rationale collapses for us:** operator = sole user, and Boltz is *our own*
-instance / capital. Chain swap would just pay miners for 2 txs + a Boltz spread
-to move funds between our own pools. We're also **emptying Boltz's onchain wallet
-on purpose** (Boltz used for ARK↔LN only, general swaps disabled) and keeping
-arkd-wallet's onchain reserve topped up. So offboard is strictly better:
-1 onchain tx, no spread, funds come from the pool we actually keep funded.
+**That rationale collapses for us:** the bridge's ASP is the operator's own
+arkd, which keeps its onchain reserve topped up for exactly this. A chain swap
+would pay miners for 2 txs plus a provider's spread to move funds between pools
+we already control (and there is no swap provider for it any more — Lightning
+is arkswapd, which does no chain swaps). So offboard is strictly better: 1
+onchain tx, no spread, funds from the pool we actually keep funded.
 
 **Cost: an offboard needs a settlement round and arkd-wallet onchain liquidity at
 that moment.** `settle()` blocks until the round completes. Acceptable for an
@@ -106,10 +95,10 @@ wallets get wrong.
   miner fee is paid by the ASP** (our cost), regardless of the preset fee —
   `FEE_MODEL.md` confirms. `Ramps.offboard(addr, feeInfo)` with **`amount`
   omitted** sweeps the total automatically.
-  - ⚠️ Currently arkd intent fees are all **0** (the `ARKD_*_FEE` env was a
-    no-op; never set via admin API). So today: onchain-output fee = 0, max =
-    full sum, ASP eats 100% of miner fee. Fine for solo; set real values via
-    `arkd fees intent --onchain-output` before real users.
+  - The operator's arkd charges `onchain-output = "1000.0"` (a flat 1000 sats
+    per offboard; everything else free — operator workspace `FEE_MODEL.md`).
+    Intent fees are not env-seeded: after a fresh arkd they are set again with
+    `arkd fees intent` (operator workspace `ASP_SETUP_GUIDE.md` 5-1).
   - ⚠️ **CEL fee programs must return `double`.** The `Estimator` rejects an
     int-literal program (`"1000"` → "expected return type double, got int").
     Write `"1000.0"` for a flat fee, or an inherently-double expr like
@@ -122,13 +111,13 @@ wallets get wrong.
     the confirm step's numbers reflect. MAX still omits the amount for a true
     drain, and the auto-filled MAX value is already the recipient net = total −
     fee.)
-- **Lightning — exact drain is structurally impossible.** The invoice fixes the
-  recipient's receive amount, and a swap fee must be paid from *somewhere*. You
-  can't pay an external 8000-sat invoice with an 8000-sat balance.
-  `sendLightningPayment` cost = invoice + Boltz fee, deterministic (routing fee
-  is Boltz's, covered by its margin), but never zero. Drain-to-zero over LN only
-  works if *you* control the invoice amount (self-directed), not for arbitrary
-  external invoices. **Don't try to solve this.**
+- **Lightning — drains at almost every total.** The cost is invoice + fee, the
+  fee `ceil(a × 0.5%)` fixed at init (routing paid out of it). Funding is whole
+  coins worth exactly invoice + fee (no change) or at least invoice + fee + dust;
+  a total in between would strand sub-dust change and is refused. So an invoice
+  of `lnDrainInvoiceSat(total, fee%)` empties the wallet — the /send drain hint
+  shows it — except at the few totals the rounded-up fee skips (at 0.5%, every
+  201k + 1).
 
 ### MAX / "empty wallet" button rules
 
@@ -222,7 +211,7 @@ as offchain-unspendable on the bridge too.**
 ## 6b. LN send of dust+: the VHTLC and its on-chain end (F32, 2026-11)
 
 A Lightning send of dust or more funds the SDK VHTLC (`packages/arkswap-core/src/vhtlc.ts`,
-operator workspace `F32_VHTLC_PLAN.md`): the bridge is its sender, arkswapd its
+`packages/arkswap-core/PROTOCOL.md`): the bridge is its sender, arkswapd its
 receiver. Before funding, `checkSendOffer` holds arkswapd's offer to the timing
 inequalities (S1–S3: its claim leaf matures before our lone refund, T leaves an
 unroll's room), and funding only takes coins that outlive T by an unroll and its
@@ -392,7 +381,7 @@ carves **`HOT_POCKET_COUNT = 3`** pockets of `HOT_POCKET_SATS = 5,000` back out
 in a single multi-recipient self-send, leaving `[hot × 3, cold]`.
 
 **Why three and not one.** A sub-dust send spends its coin WHOLE, and the
-change only returns after boltz has paid the invoice and run the claim split —
+change only returns after arkswapd has paid the invoice and run the claim split —
 so for the length of an external LN payment the wallet holds *no* hot coin, and
 a second zap fired in that window (Amethyst zaps several people in one tap) had
 nothing but cold to pick. Serializing instead would hold a lock across that LN
@@ -447,8 +436,8 @@ selects from `wallet.getVtxos()` and funds via
 `wallet.sendBitcoin({ address: <shared script as an Ark address>, amount: <the
 selected total>, selectedVtxos })` — whole-input is just "amount equals the
 total", which leaves no change and keeps the shared output at vout 0, the same
-contract `fundShared` had. `fundShared` itself stays in the vendored core
-because boltz still funds that way on the receive leg.
+contract `fundShared` had. `fundShared` itself stays in arkswap-core because
+arkswapd funds a receive that way.
 
 **Why not per-VTXO reservation.** It looks like more concurrency and is
 actively wrong here: the hot-pocket policy makes concurrent zaps pick the SAME
@@ -456,7 +445,7 @@ coin by design, so reserving it would push the second zap onto **cold** — the
 contamination §8b exists to prevent. Serialized, the second zap instead spends
 the first one's change, which is still the hot coin. Wear stays concentrated.
 The cost is that zaps queue behind each other; a sub-dust send is one offchain
-tx plus boltz's LN pay, so that is the right trade.
+tx plus arkswapd's LN pay, so that is the right trade.
 
 Note this also closes a race the two-locks approach could not: an atomic send
 and the auto-refresh `settle()` are now on the same lock, where a bridge-local
@@ -530,7 +519,7 @@ requested one — so a variable-priced quote is seen before paying.
 ### Response / error UX (the hard part)
 
 - **Success** → confirm page (payee = noffer truncated, amount from invoice,
-  Boltz swap fee, total) → confirm pays the bolt11.
+  arkswapd's fee, total) → confirm pays the bolt11.
 - **code 1 Invalid Offer** → "offer no longer valid".
 - **code 2 Temporary Failure** → "payee service temporarily unavailable, retry".
 - **code 3 Expired/Moved** → if `latest` present, auto-retry once with the new

@@ -217,7 +217,7 @@ const LIVE_SCRIPT = `<script>
   on('send-breakdown', function (d) { swap('[data-breakdown]', d.html) })
   on('offboards-update', function (d) { swap('[data-offboards]', d.html) })
   // Degraded ↔ ready flips restructure the whole page — reload instead of
-  // fragment-swapping (EXIT_PLAN #07).
+  // fragment-swapping (docs/archive/EXIT_PLAN.md #07).
   on('mode-change', function () { location.reload() })
   // Exit op progress — reload if we're on the /exit list or this vtxo's
   // detail page (the stepper is server-rendered from esplora reads).

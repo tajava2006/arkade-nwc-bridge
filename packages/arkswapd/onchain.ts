@@ -11,7 +11,7 @@ import type { LndClient } from './lnd/client.ts'
 import type { Logger } from './log.ts'
 import type { OnchainProgress, SwapRow, SwapStore } from './store.ts'
 
-// The VHTLC's on-chain paths, enforced (F32_VHTLC_PLAN.md §7). Nobody upstream
+// The VHTLC's on-chain paths, enforced (PROTOCOL.md, on-chain enforcement). Nobody upstream
 // does this — Boltz, fulmine and the SDK all stop at the script (§V-1 survey).
 //
 // When an unroll reaches one of our VHTLCs (the counterparty started it, or

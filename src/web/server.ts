@@ -123,7 +123,7 @@ export type AppState =
   | {
       // Account exists but the full bring-up (wallet/Lightning/nostr) failed —
       // typically the ASP being unreachable, which is exactly the
-      // scenario unilateral exit exists for (EXIT_PLAN #07). Everything here
+      // scenario unilateral exit exists for (docs/archive/EXIT_PLAN.md #07). Everything here
       // works without the ASP: the vault is sqlite, the onchain address is
       // derived from the nsec. index.ts retries the full boot every 60s and
       // promotes in place; open tabs reload on the 'mode-change' SSE event.
@@ -131,7 +131,7 @@ export type AppState =
       error: string
       since: number
       attempts: number
-      // nsec-derived plain P2TR — CPFP fuel + sweep destination (EXIT_PLAN §2.4)
+      // nsec-derived plain P2TR — CPFP fuel + sweep destination (docs/archive/EXIT_PLAN.md §2.4)
       onchainAddress: string
       // exit engine runs in BOTH non-setup modes (vault + nsec + esplora only)
       exitEngine: ExitEngine
@@ -161,7 +161,7 @@ export type AppState =
       // VTXO breakdown and offboard fee preview. A second RestArkProvider
       // alongside the wallet's internal one is fine — it's stateless REST.
       arkProvider: RestArkProvider
-      // Exit-proof mirroring scheduler (EXIT_PLAN #05) — the dashboard reads
+      // Exit-proof mirroring scheduler (docs/archive/EXIT_PLAN.md #05) — the dashboard reads
       // its snapshot for the readiness tile; live updates ride SSE.
       proofSync: ProofSyncService
       exitEngine: ExitEngine

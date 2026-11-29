@@ -19,7 +19,7 @@ export interface SwapKnobs {
 }
 
 /**
- * Where the on-chain executor reads the chain and broadcasts (F32_VHTLC_PLAN
+ * Where the on-chain executor reads the chain and broadcasts (PROTOCOL.md
  * §7): the operator's own bitcoind (txindex=1), or an esplora that names
  * spenders. Absent = the VHTLC's on-chain paths go unenforced (a warning at boot).
  */

@@ -73,7 +73,7 @@ export interface AtomicSendDeps {
   notify?: NotifyFn
   /**
    * Hand a vault vtxo to the exit engine. A send stuck past T — arkswapd gone
-   * and the arkd signer refusing the T refund (F32_VHTLC_PLAN S4) — is unrolled
+   * and the arkd signer refusing the T refund (PROTOCOL.md S4) — is unrolled
    * before its batch can be swept, and comes back through our lone leaf.
    */
   startExit?: (txid: string, vout: number) => void
@@ -110,7 +110,7 @@ interface InitResponse {
   feeSats?: number
   dust: number
   vtxoMin: number
-  /** 'vhtlc' (dust+, F32_VHTLC_PLAN): fund the VHTLC built from `vhtlc` + refundLocktime, no presig. Absent = 4-leaf. */
+  /** 'vhtlc' (dust+, PROTOCOL.md): fund the VHTLC built from `vhtlc` + refundLocktime, no presig. Absent = 4-leaf. */
   script?: 'vhtlc' | 'atomic4'
   vhtlc?: VhtlcDelays
 }
@@ -358,7 +358,7 @@ export async function atomicSend(
     // Mirror the shared vtxo's exit material into the vault before arkswapd gets to
     // act: it lives at a script address the wallet never lists, so ProofSync
     // alone would leave it invisible — and the ASP dying mid-swap is exactly
-    // when the pre-signed chain is needed (ATOMIC_SUBDUST_PLAN.md §8).
+    // when the pre-signed chain is needed (docs/archive/ATOMIC_SUBDUST_PLAN.md §8).
     // Best-effort: a degraded safety mirror must not fail the swap.
     try {
       await captureVtxo(deps.db, indexer, {
