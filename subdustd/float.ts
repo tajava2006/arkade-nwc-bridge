@@ -136,13 +136,19 @@ export function lazyFloatManager(deps: {
   /** Chain tip height from our own LND — the only chain read renewal makes. */
   chainHeight: () => Promise<number>
 }): FloatManager {
-  // The SDK reads the chain tip to evaluate height-based expiry, and nothing
-  // else on this path. Without an explicit provider it would default to a
-  // public esplora (mempool.space on mainnet) — a third party subdustd has no
-  // business querying — so the tip comes from our own LND, and every other
-  // onchain call refuses loudly (subdustd never boards or broadcasts).
+  // The SDK reads the chain tip to evaluate height-based expiry. Without an
+  // explicit provider it would default to a public esplora (mempool.space on
+  // mainnet) — a third party subdustd has no business querying — so the tip
+  // comes from our own LND. Its contract watcher also polls the wallet's
+  // boarding address (getCoins, watchAddresses); subdustd never boards, so
+  // those answer "nothing" quietly instead of a warning every pass (SM-94).
+  // Every other onchain call refuses loudly (subdustd never broadcasts here).
   const onchainProvider = new Proxy(
-    { getChainTip: async () => ({ height: await deps.chainHeight(), time: Math.floor(Date.now() / 1000), hash: '' }) },
+    {
+      getChainTip: async () => ({ height: await deps.chainHeight(), time: Math.floor(Date.now() / 1000), hash: '' }),
+      getCoins: async () => [],
+      watchAddresses: async () => () => {},
+    },
     {
       get(target, prop) {
         if (prop in target) return (target as Record<string | symbol, unknown>)[prop]
