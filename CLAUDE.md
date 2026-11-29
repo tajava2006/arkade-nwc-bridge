@@ -295,7 +295,7 @@ row exists. Logs go to stdout; when running in background pipe to
   [`src/web/server.ts`](src/web/server.ts).
 - **Reference clones live one level up** in the operator workspace's
   `reference/` (`../nips/`, `../luds/`, `../lightning-address/`,
-  `../nostr-tools/`, `../ts-sdk/`, `../wallet/`, `../arkd/`, …) — they
+  `../nostr-tools/`, `../ts-sdk/`, `../arkd/`, …) — they
   were consolidated there so they're not duplicated per-app. They're
   gitignored convenience clones for reading source only; nothing here
   imports from them (the `nostr-tools/...` imports are the npm package).
@@ -335,7 +335,7 @@ row exists. Logs go to stdout; when running in background pipe to
   `packages/arkswap-core/src/vhtlc.ts`) before committing. Below dust the 4-leaf script
   stays: its claimer has no unilateral path, so a funder who unrolls
   mid-payment keeps up to `a` (< dust, less than the unroll costs). The
-  timing inequalities are the plan's §4–§6 — change a delay or window only
+  timing inequalities are PROTOCOL.md's "Timing" — change a delay or window only
   against them. The bridge's on-chain side is the exit engine: a receive
   VHTLC is vaulted before the preimage leaves us, and R1/R5 receives and S4
   sends are handed to it (`startExit`); it sweeps swap vtxos on its own.
@@ -420,12 +420,12 @@ row exists. Logs go to stdout; when running in background pipe to
   rail-aware VTXO breakdown* → [SEND_DESIGN.md](SEND_DESIGN.md).
 - *unified wallet history (/history): why a separate `history` table,
   mirrored vs self-owned kinds, keyset cursor, the boarding-deposit
-  watcher + watermark, accepted gaps (PWA sends, plain ark receives)* →
+  watcher + watermark, accepted gaps (sends made elsewhere on the same key, plain ark receives)* →
   [HISTORY_DESIGN.md](HISTORY_DESIGN.md); code in `src/history.ts` +
   `src/boarding_history.ts`, view in `src/web/views/history.ts`.
 - *bridge-native receive (dashboard handles: Ark address / CLINK noffer /
-  onchain boarding), CLINK offers + NIP-57 zap plan, native onboarding vs
-  Boltz chain swap, why a fixed boarding address is safe (relative CSV
+  onchain boarding), CLINK offers + NIP-57 zaps, native onboarding vs a
+  chain swap, why a fixed boarding address is safe (relative CSV
   timelock), send↔receive ramp symmetry* → [RECEIVE_DESIGN.md](RECEIVE_DESIGN.md).
 - *unilateral exit (ASP-free VTXO recovery): proof vault, degraded boot,
   Unroll.Session reuse via the stub indexer, per-vtxo execution, CPFP/sweep
