@@ -92,7 +92,9 @@ describe.skipIf(!RUN)('VHTLC on-chain leaves on regtest', () => {
   }, 60_000)
 
   test('after the CSVs: the receiver claims with the preimage, a wrong preimage is rejected, the sender takes the other output alone', async () => {
-    const now = Math.floor(Date.now() / 1000)
+    // relative to the chain's MTP, not the wall: an earlier drill may have left MTP hours ahead
+    const mtp = (await rpc.call<{ mediantime: number }>('getblockchaininfo')).mediantime
+    const now = Math.max(mtp, Math.floor(Date.now() / 1000))
     await rpc.call('setmocktime', [now + 1_300])
     await mine(12) // MTP is the median of 11 blocks — it now sits past d_s from the funding block
     const leaves = roleLeaves(script)
