@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { hex } from '@scure/base'
-import { assertPackageAccepted, BitcoindOnchainProvider, BitcoindRpc, BitcoindRpcError } from '../../src/chain/bitcoind'
-import { findSpender } from '../../src/chain/spender'
+import { assertPackageAccepted, BitcoindOnchainProvider, BitcoindRpc, BitcoindRpcError } from 'arkswap-core'
+import { findSpender } from 'arkswap-core'
 
 // The bitcoind OnchainProvider against a scripted JSON-RPC: each method's
 // answer comes from `rpc`, errors as bitcoind sends them (HTTP 500 + JSON).

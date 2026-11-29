@@ -33,7 +33,7 @@ import { createRelayGate } from './nostr/relay_gate'
 import { startNotifier, type Notifier, type NotifyFn } from './nostr/notifier'
 import { listActiveConnections, prunePersistedEvents } from './nostr/connections'
 import { startWebServer, type AppStateRef, type SwrCaches } from './web/server'
-import { subdustdFeePercent, type SendData } from './send'
+import { arkswapdFeePercent, type SendData } from './send'
 import { SseHub } from './lib/sse'
 import { AsyncCache } from './lib/cache'
 import {
@@ -310,13 +310,13 @@ async function main(): Promise<void> {
       // Stateless REST; the wallet keeps its own internal one for signing.
       const arkProvider = new RestArkProvider(bootCfg.arkServerUrl)
 
-      // Lightning: subdustd, every amount both ways (D11), from data/config.json's
+      // Lightning: arkswapd, every amount both ways (D11), from data/config.json's
       // `lightning` block. Absent → Ark-only: NWC LN methods refuse rather than
       // reach anything else.
       let lightning: LightningRails | undefined
       if (bootCfg.lightning) {
-        lightning = { subdustdUrl: bootCfg.lightning.subdustdUrl }
-        console.log(`  lightning      subdustd ${bootCfg.lightning.subdustdUrl}`)
+        lightning = { arkswapdUrl: bootCfg.lightning.arkswapdUrl }
+        console.log(`  lightning      arkswapd ${bootCfg.lightning.arkswapdUrl}`)
       } else {
         console.log('  lightning      not configured — Ark-only')
       }
@@ -337,7 +337,7 @@ async function main(): Promise<void> {
       // key (same key as the Ark wallet). Minted from the current outbox relay
       // and persisted; on boot it listens on the relay frozen into the stored
       // code (see clink/offers.ts). Operator regenerates by hand if it dies.
-      const offers = startOfferService({ pool, db, secretKey: privateKey, outbox, wallet, subdustdUrl: lightning?.subdustdUrl, arkServerUrl: bootCfg.arkServerUrl })
+      const offers = startOfferService({ pool, db, secretKey: privateKey, outbox, wallet, arkswapdUrl: lightning?.arkswapdUrl, arkServerUrl: bootCfg.arkServerUrl })
       console.log(`  noffer         ${offers.snapshot().noffer}`)
       undo.push(() => offers.stop())
 
@@ -345,16 +345,16 @@ async function main(): Promise<void> {
       // (claim + settle) and flip its NWC row, publish pending CLINK receipts,
       // resume interrupted sub-dust sends and settle their NWC rows (M1). The
       // receives have no settlement event of their own, so this poll (and the
-      // subdustd push pokes) is the only thing that ever flips them.
+      // arkswapd push pokes) is the only thing that ever flips them.
       const ackDeps = { pool, db, secretKey: privateKey, notify }
-      // Atomic swaps (every receive, sub-dust sends) live on subdustd; without
+      // Atomic swaps (every receive, sub-dust sends) live on arkswapd; without
       // a configured Lightning block there is nothing to drive them against.
-      const subdustdUrl = lightning?.subdustdUrl
+      const arkswapdUrl = lightning?.arkswapdUrl
       // A swap that has to go on chain (F32_VHTLC_PLAN: R1/R5 receives, S4 sends)
       // is unrolled and swept by the same exit engine as any vault vtxo.
       const startExit = (txid: string, vout: number): void => ensureExitEngine(privateKey).startExit(txid, vout)
-      const atomicDeps = subdustdUrl
-        ? { wallet, arkServerUrl: bootCfg.arkServerUrl, db, subdustdUrl, esploraUrl: bootCfg.esploraUrls[0], notify, startExit }
+      const atomicDeps = arkswapdUrl
+        ? { wallet, arkServerUrl: bootCfg.arkServerUrl, db, arkswapdUrl, esploraUrl: bootCfg.esploraUrls[0], notify, startExit }
         : undefined
       const runReconcilePasses = async (): Promise<void> => {
         const acks = reconcileClinkAcks(ackDeps).catch((err) => console.error('clink: ack reconcile failed:', err))
@@ -362,8 +362,8 @@ async function main(): Promise<void> {
         const incoming = Promise.resolve()
           .then(() => reconcileAtomicSendRows(db))
           .catch((err) => console.error('ln: atomic send row reconcile failed:', err))
-        const receives = (subdustdUrl
-          ? reconcileAtomicReceives({ wallet, subdustdUrl, arkServerUrl: bootCfg.arkServerUrl, db, notify, startExit })
+        const receives = (arkswapdUrl
+          ? reconcileAtomicReceives({ wallet, arkswapdUrl, arkServerUrl: bootCfg.arkServerUrl, db, notify, startExit })
           : Promise.resolve([] as string[]))
           .then((settledHashes) => {
             // Ack same-pass settles immediately — otherwise the CLINK receipt
@@ -380,7 +380,7 @@ async function main(): Promise<void> {
           )
         // Send-side resume (§3.4 classifyResume): failed-but-pre-T rows are
         // unwound through the cancel leaf, post-T rows are refunded (the
-        // T-refund executor), crash-orphaned rows reconcile against subdustd
+        // T-refund executor), crash-orphaned rows reconcile against arkswapd
         // status. Blocktime lag counts as waiting — the next tick retries.
         const sends = (atomicDeps ? resumeAtomicSends(atomicDeps) : Promise.resolve(undefined))
           .then((r) => {
@@ -431,7 +431,7 @@ async function main(): Promise<void> {
       // Onchain-deposit watcher: record boarding deposits into the unified
       // history (pending on arrival, settled once the outpoint leaves the
       // boarding set). Own interval, NOT a reconcileReceives pass — that one
-      // is poked by the subdustd ws for settle latency, and a slow
+      // is poked by the arkswapd ws for settle latency, and a slow
       // esplora read in its single-flight would delay those pokes. 60s
       // matches the VtxoManager poll that does the actual auto-settle.
       // History rows already terminal: web LN sends interrupted by the last
@@ -460,13 +460,13 @@ async function main(): Promise<void> {
       runBoardingPass()
       boardingHistoryInterval = setInterval(runBoardingPass, 60_000)
 
-      // Push channel: subdustd emits atomic swap transitions on its
+      // Push channel: arkswapd emits atomic swap transitions on its
       // swap.update ws — a poke re-runs the same reconcile passes immediately,
       // collapsing the 30s poll latency. Pure accelerator; a dead endpoint
       // degrades to the interval above.
-      if (subdustdUrl) {
+      if (arkswapdUrl) {
         pushWs = startPushWs({
-          url: derivePushWsUrl(subdustdUrl),
+          url: derivePushWsUrl(arkswapdUrl),
           db,
           onPoke: reconcileReceives,
           log: (msg) => console.log(msg),
@@ -488,7 +488,7 @@ async function main(): Promise<void> {
         // VTXO set together — fetched in parallel so the page renders from a
         // snapshot instead of blocking on sequential round-trips. The set
         // churns, but we push the whole table fragment over SSE (no diffing).
-        // The LN fee rule rides along for the drain hint only; subdustd being
+        // The LN fee rule rides along for the drain hint only; arkswapd being
         // down must not take the breakdown with it.
         sendData: new AsyncCache<SendData>({
           label: 'send-data',
@@ -496,7 +496,7 @@ async function main(): Promise<void> {
             const [arkInfo, vtxos, lnFeePercent] = await Promise.all([
               arkProvider.getInfo(),
               wallet.getVtxos({ withRecoverable: true }),
-              subdustdUrl ? subdustdFeePercent(subdustdUrl).catch(() => null) : null,
+              arkswapdUrl ? arkswapdFeePercent(arkswapdUrl).catch(() => null) : null,
             ])
             return { arkInfo, vtxos, lnFeePercent }
           },

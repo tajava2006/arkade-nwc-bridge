@@ -1,14 +1,14 @@
 import type { Database } from 'bun:sqlite'
 import { SqliteAtomicSwapRepository } from './repository'
 
-// Push channel for atomic swaps. subdustd emits every swap state transition on
-// `/v2/ws` (subdustd/push.ts — the subset of the Boltz sidecar's `swap.update`
+// Push channel for atomic swaps. arkswapd emits every swap state transition on
+// `/v1/ws` (packages/arkswapd/push.ts — the subset of the Boltz sidecar's `swap.update`
 // protocol this client was first written against). We subscribe by swap id and
 // poke the reconciler the moment something moves, collapsing the 30s polling
 // latency to ~RTT.
 //
 // Strictly an accelerator: the 30s reconciler stays the source of truth, so
-// a dead endpoint (subdustd down, wrong URL) degrades to polling — the client
+// a dead endpoint (arkswapd down, wrong URL) degrades to polling — the client
 // just keeps retrying quietly.
 //
 // Wire protocol:
@@ -42,12 +42,12 @@ const PING_INTERVAL_MS = 30_000
 // The ws server caps subscribe args at 100 per message.
 const MAX_ARGS_PER_MSG = 100
 
-/** ws(s)://host/v2/ws from subdustd's http(s) API base, where it serves the channel. */
-export function derivePushWsUrl(subdustdUrl: string): string | undefined {
+/** ws(s)://host/v1/ws from arkswapd's http(s) API base, where it serves the channel. */
+export function derivePushWsUrl(arkswapdUrl: string): string | undefined {
   try {
-    const u = new URL(subdustdUrl)
+    const u = new URL(arkswapdUrl)
     u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:'
-    u.pathname = `${u.pathname.replace(/\/$/, '')}/v2/ws`
+    u.pathname = `${u.pathname.replace(/\/$/, '')}/v1/ws`
     return u.toString()
   } catch {
     return undefined

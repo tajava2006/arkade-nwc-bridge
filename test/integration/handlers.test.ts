@@ -16,7 +16,7 @@ import {
   fakeSpendableVtxo,
   knownPreimageInvoice,
   makeLightningStub,
-  stubSubdustdReceive,
+  stubArkswapdReceive,
   makeWalletStub,
 } from '../helpers/mocks'
 
@@ -93,7 +93,7 @@ describe('handlers', () => {
     })
 
     const mkDeps = (conn: Connection, eventId: string) => ({
-      lightning: { subdustdUrl: 'http://subdustd.invalid' },
+      lightning: { arkswapdUrl: 'http://arkswapd.invalid' },
       db: temp.db,
       conn,
       eventId,
@@ -124,7 +124,7 @@ describe('handlers', () => {
     })
 
     test('inserts a pending row — amount = BOLT11 nominal, no fee (1:1), matched later by payment hash', async () => {
-      const { bodies } = stubSubdustdReceive('http://subdustd.invalid')
+      const { bodies } = stubArkswapdReceive('http://arkswapd.invalid')
       const r = (await handleMakeInvoice(mkDeps(newConn(temp), 'evt-c'), { amount: 1_000_000, description: 'tea' })) as Record<string, unknown>
       expect(bodies[0]).toMatchObject({ amount: 1000, description: 'tea' })
       expect(r).toMatchObject({ type: 'incoming', state: 'pending', amount: 1_000_000, description: 'tea' })
@@ -139,14 +139,14 @@ describe('handlers', () => {
       expect(typeof row.expires_at).toBe('number')
     })
 
-    test('a NIP-57 zap: description_hash reaches subdustd (a 21-sat zap is a 21-sat invoice)', async () => {
-      const { bodies } = stubSubdustdReceive('http://subdustd.invalid')
+    test('a NIP-57 zap: description_hash reaches arkswapd (a 21-sat zap is a 21-sat invoice)', async () => {
+      const { bodies } = stubArkswapdReceive('http://arkswapd.invalid')
       const r = (await handleMakeInvoice(mkDeps(newConn(temp), 'evt-z'), { amount: 21_000, description_hash: 'cd'.repeat(32) })) as Record<string, unknown>
       expect(bodies[0]).toMatchObject({ amount: 21, descriptionHash: 'cd'.repeat(32) })
       expect(r.amount).toBe(21_000)
     })
 
-    test('a subdustd refusal is an OTHER error and leaves no row', async () => {
+    test('a arkswapd refusal is an OTHER error and leaves no row', async () => {
       globalThis.fetch = (async () => new Response('no float', { status: 503 })) as unknown as typeof fetch
       await expect(handleMakeInvoice(mkDeps(newConn(temp), 'evt-r'), { amount: 1_000_000 })).rejects.toMatchObject({ code: 'OTHER' })
       expect(temp.db.query('SELECT COUNT(*) AS n FROM transactions').get()).toEqual({ n: 0 })

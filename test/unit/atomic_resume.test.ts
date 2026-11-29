@@ -39,7 +39,7 @@ const deps: AtomicSendDeps = {
   wallet: {} as Wallet, // never reached — refund is injected, status is fetch
   arkServerUrl: 'http://ark',
   db: undefined as never, // set in makeDeps
-  subdustdUrl: 'http://boltz',
+  arkswapdUrl: 'http://boltz',
 }
 const makeDeps = (): AtomicSendDeps => ({ ...deps, db })
 
@@ -296,7 +296,7 @@ describe('resumeAtomicSends', () => {
     expect(calls.length).toBe(1)
   })
 
-  // F19: rows a live atomicSubdustSend is driving are off-limits to the
+  // F19: rows a live atomicSend is driving are off-limits to the
   // reconciler. The boltz-ws poke runs a pass right at swap creation, so
   // without the skip the F15 pre-pass steals the funding bookkeeping mid-send
   // (illegal funded→funded on the live path — mainnet 2026-07-29) and

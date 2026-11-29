@@ -78,8 +78,8 @@ export interface OfferServiceDeps {
   outbox: OutboxWatcher
   /** Ark wallet — the receive claims to its address; wallet.identity signs. */
   wallet: Wallet
-  /** subdustd's API base; undefined = no Lightning rail (offers answer Temporary Failure). */
-  subdustdUrl?: string
+  /** arkswapd's API base; undefined = no Lightning rail (offers answer Temporary Failure). */
+  arkswapdUrl?: string
   /** ASP (arkd) REST base — the receive's claim needs server params. */
   arkServerUrl: string
 }
@@ -109,7 +109,7 @@ function mint(secretKey: Uint8Array, outbox: OutboxWatcher): { noffer: string; r
 }
 
 export function startOfferService(deps: OfferServiceDeps): OfferService {
-  const { pool, db, secretKey, outbox, wallet, subdustdUrl, arkServerUrl } = deps
+  const { pool, db, secretKey, outbox, wallet, arkswapdUrl, arkServerUrl } = deps
   const pub = getPublicKey(secretKey)
 
   // Reuse the stored code iff it decodes and was minted under this account
@@ -149,7 +149,7 @@ export function startOfferService(deps: OfferServiceDeps): OfferService {
       // case is an invoice nobody waits for — harmless, no funds move.
       resumeSince: true,
       onevent: (event) => {
-        handleOfferRequest({ pool, db, secretKey, wallet, subdustdUrl, arkServerUrl, relay: state.relay }, event).catch((err) => {
+        handleOfferRequest({ pool, db, secretKey, wallet, arkswapdUrl, arkServerUrl, relay: state.relay }, event).catch((err) => {
           console.error('clink: offer handler crashed:', err)
         })
       },
@@ -183,7 +183,7 @@ interface HandlerCtx {
   db: Database
   secretKey: Uint8Array
   wallet: Wallet
-  subdustdUrl?: string
+  arkswapdUrl?: string
   arkServerUrl: string
   relay: string
 }
@@ -246,20 +246,20 @@ async function handleOfferRequest(ctx: HandlerCtx, event: NostrEvent): Promise<v
       : undefined
 
   // issueInvoice (src/ln_receive.ts) is the shared LN-receive core: an atomic
-  // receive against subdustd for every amount (D10). There is no swap object
+  // receive against arkswapd for every amount (D10). There is no swap object
   // to hang the ack on, so it is keyed on the payment hash and the reconcile
   // pass sends it once the swap is settled locally.
   let issued: IssuedInvoice
   try {
-    if (!ctx.subdustdUrl) throw new Error('no Lightning rail configured')
+    if (!ctx.arkswapdUrl) throw new Error('no Lightning rail configured')
     issued = await issueInvoice(
-      { wallet: ctx.wallet, subdustdUrl: ctx.subdustdUrl, arkServerUrl: ctx.arkServerUrl, db: ctx.db },
+      { wallet: ctx.wallet, arkswapdUrl: ctx.arkswapdUrl, arkServerUrl: ctx.arkServerUrl, db: ctx.db },
       { amountSats: amount, description, descriptionHash: zap?.descriptionHash },
     )
   } catch (err) {
     // Logged: the payer only ever sees their wallet's own rendering of the
     // error (Zeus turns any failure into "could not connect to the CLINK
-    // relay"), so without this line a subdustd-side refusal is invisible here.
+    // relay"), so without this line a arkswapd-side refusal is invisible here.
     await respond(ctx, event, { error: 'Temporary Failure', code: ERR_TEMPORARY })
     console.error(`clink: ${amount}-sat invoice issue failed:`, err)
     return
@@ -384,7 +384,7 @@ const ACK_TTL_SECONDS = 24 * 60 * 60
  * receive that settles while the bridge is down (or whose live ack was lost)
  * is acked here. Reads the local atomic_swaps row, which
  * reconcileAtomicReceives drives to 'settled' — we already hold the preimage,
- * subdustd is never asked. Settled → publish the receipt (+ preimage, + 9735
+ * arkswapd is never asked. Settled → publish the receipt (+ preimage, + 9735
  * for zaps) and delete the row; past the TTL → drop it.
  *
  * Best-effort and idempotent: rows the live path already acked are gone, so
@@ -421,7 +421,7 @@ const acksInFlight = new Map<string, Promise<boolean>>()
  * Publish the CLINK receipt (+9735 for zaps) for ONE settled receive, keyed by
  * payment hash — the single receipt funnel. The reconcile loop above calls it
  * per pending row; a settle detected live (reconcileAtomicReceives' return, or
- * a subdustd ws poke) calls it directly so the ack doesn't wait a tick. The
+ * a arkswapd ws poke) calls it directly so the ack doesn't wait a tick. The
  * swap must already be `settled` locally (we publish with OUR stored
  * preimage). No-op when there's no pending row (NWC-originated, or already
  * acked) or the swap isn't settled yet. Returns true once the ack went out;

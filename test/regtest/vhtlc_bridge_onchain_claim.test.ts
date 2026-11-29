@@ -10,8 +10,8 @@ import type { Database } from 'bun:sqlite'
 import { OnchainWallet, RestIndexerProvider, SingleKey, Unroll } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository } from '../../src/atomic'
 import { driveAtomicReceive, issueAtomicReceive } from '../../src/atomic/receive'
-import { BitcoindOnchainProvider, BitcoindRpc } from '../../src/chain/bitcoind'
-import { findSpender } from '../../src/chain/spender'
+import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
+import { findSpender } from 'arkswap-core'
 import { openDatabase } from '../../src/db'
 import { startExitEngine, type ExitEngine } from '../../src/exit/engine'
 import { getExitOp } from '../../src/exit/ops'
@@ -33,13 +33,13 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 // unrolled before the bridge claims it (the server, or anyone). arkd won't
 // co-sign a claim of an unrolled vtxo; the bridge vaults the VHTLC, hands it
 // to its exit engine, and after d_c the engine sweeps it through our claim
-// leaf with the preimage — the claim subdustd then reads the preimage from.
+// leaf with the preimage — the claim arkswapd then reads the preimage from.
 // The exit engine runs on the bitcoind backend here.
 //
 // Moves the regtest clock (setmocktime, relative to MTP): run it alone or last.
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/vhtlc_bridge_onchain_claim.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/vhtlc_bridge_onchain_claim.test.ts
 
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 const BITCOIND = process.env.REGTEST_BITCOIND_URL ?? 'http://localhost:18443'
@@ -55,7 +55,7 @@ const waitFor = async <T>(what: string, fn: () => Promise<T | undefined> | T | u
 }
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex')
 
-describe.skipIf(!SUBDUSTD_URL)('R5 on regtest: the VHTLC is unrolled before the bridge claims — the bridge claims on chain', () => {
+describe.skipIf(!ARKSWAPD_URL)('R5 on regtest: the VHTLC is unrolled before the bridge claims — the bridge claims on chain', () => {
   const rpc = new BitcoindRpc({ url: BITCOIND, user: 'admin1', password: '123' })
   const wallet = new BitcoindRpc({ url: `${BITCOIND}/wallet/default`, user: 'admin1', password: '123' })
   const chain = new BitcoindOnchainProvider(rpc)
@@ -90,11 +90,11 @@ describe.skipIf(!SUBDUSTD_URL)('R5 on regtest: the VHTLC is unrolled before the 
   })
 
   test('unrolled by someone else → vaulted, unrolled to DONE, swept through our claim leaf with the preimage', async () => {
-    const deps = { identity, arkServerUrl: ARKD, db, subdustdUrl: SUBDUSTD_URL!, startExit: (t: string, v: number) => engine.startExit(t, v) }
+    const deps = { identity, arkServerUrl: ARKD, db, arkswapdUrl: ARKSWAPD_URL!, startExit: (t: string, v: number) => engine.startExit(t, v) }
     const issued = await issueAtomicReceive(deps, 5_000, undefined, 'r5 drill')
     payers.push(spawn('docker', ['exec', 'lnd-peer', 'lncli', '--network=regtest', 'payinvoice', '--force', issued.invoice], { stdio: 'ignore' }))
-    const st = await waitFor('subdustd funded the VHTLC', async () => {
-      const s = (await (await fetch(`${SUBDUSTD_URL}/v2/subdust/atomic/receive/status?swapId=${issued.swapId}`)).json()) as any
+    const st = await waitFor('arkswapd funded the VHTLC', async () => {
+      const s = (await (await fetch(`${ARKSWAPD_URL}/v1/swap/receive/status?swapId=${issued.swapId}`)).json()) as any
       return s.state === 'funded' ? s : undefined
     })
     expect(st.script).toBe('vhtlc')
@@ -106,7 +106,7 @@ describe.skipIf(!SUBDUSTD_URL)('R5 on regtest: the VHTLC is unrolled before the 
     const other = await OnchainWallet.create(SingleKey.fromPrivateKey(randomBytes(32)), 'regtest', chain)
     await wallet.call('sendtoaddress', [other.address, 0.002])
     await waitFor('the other party’s fuel', async () => ((await chain.getCoins(other.address)).length > 0 ? true : undefined))
-    // subdustd's executor notices the unroll and pushes the same packages; a
+    // arkswapd's executor notices the unroll and pushes the same packages; a
     // CPFP child that loses the anchor race throws — the next session resumes
     // from what's on chain (the same retry the bridge's reconciler does).
     await waitFor('the VHTLC confirmed on chain', async () => {
@@ -142,15 +142,18 @@ describe.skipIf(!SUBDUSTD_URL)('R5 on regtest: the VHTLC is unrolled before the 
     })
     await waitFor('the sweep confirmed', async () => ((await chain.getTxStatus(op.sweepTxid!)).confirmed ? true : undefined))
 
-    // the claim carries our preimage — what subdustd harvests to settle the payer
+    // the claim carries our preimage — what arkswapd harvests to settle the payer
     const height = (await chain.getTxStatus(txid!)) as { blockHeight: number }
     const spent = await findSpender(chain, txid!, vout, height.blockHeight)
     expect(spent?.txid).toBe(op.sweepTxid!)
     expect(spent!.witness.some((w) => w.length === 32 && sha256(w) === issued.paymentHash)).toBe(true)
     expect(hex.encode(spent!.witness[1]!)).toBe(issued.preimage)
 
-    // the next pass books it
-    await driveAtomicReceive(deps, issued.swapId)
-    expect(repo.get(issued.swapId)?.state).toBe('claimed')
+    // arkswapd (on its chain backend) reads the preimage out of that claim and
+    // settles; the bridge's passes carry the row through claimed to settled
+    await waitFor('settled', async () => {
+      await driveAtomicReceive(deps, issued.swapId).catch(() => {})
+      return repo.get(issued.swapId)?.state === 'settled' ? true : undefined
+    })
   }, 600_000)
 })

@@ -8,15 +8,15 @@ import { join } from 'node:path'
 import { hex } from '@scure/base'
 import { OnchainWallet, SingleKey, Unroll, timelockToSequence } from '@arkade-os/sdk'
 import { buildVhtlc, roleLeaves, signLeafSpendAtRate } from '../../src/atomic/index.ts'
-import { BitcoindOnchainProvider, BitcoindRpc } from '../../src/chain/bitcoind'
-import { ReceiveService } from '../../subdustd/api/receive.ts'
-import { SwapLocks } from '../../subdustd/api/http_error.ts'
-import { ArkSigner } from '../../subdustd/ark/signer.ts'
-import type { SubdustKnobs } from '../../subdustd/config.ts'
-import { LndClient } from '../../subdustd/lnd/client.ts'
-import { createLogger } from '../../subdustd/log.ts'
-import { OnchainExecutor } from '../../subdustd/onchain.ts'
-import { SwapStore } from '../../subdustd/store.ts'
+import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
+import { ReceiveService } from '../../packages/arkswapd/api/receive.ts'
+import { SwapLocks } from '../../packages/arkswapd/api/http_error.ts'
+import { ArkSigner } from '../../packages/arkswapd/ark/signer.ts'
+import type { SwapKnobs } from '../../packages/arkswapd/config.ts'
+import { LndClient } from '../../packages/arkswapd/lnd/client.ts'
+import { createLogger } from '../../packages/arkswapd/log.ts'
+import { OnchainExecutor } from '../../packages/arkswapd/onchain.ts'
+import { SwapStore } from '../../packages/arkswapd/store.ts'
 
 /**
  * Hand the clock back after a jump. setmocktime 0 only works while the chain's
@@ -31,21 +31,21 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 }
 
 
-// The receive side of the executor (F32_VHTLC_PLAN §5.4), with subdustd as the
+// The receive side of the executor (F32_VHTLC_PLAN §5.4), with arkswapd as the
 // VHTLC's sender. The user (played here) unrolls the VHTLC:
 //   A. and claims it on chain with the preimage (what the bridge does when its
-//      offchain claim is censored, R1/R5) → subdustd reads the preimage out of
+//      offchain claim is censored, R1/R5) → arkswapd reads the preimage out of
 //      that claim and settles the payer's HTLC — it gets paid for what it gave;
-//   B. and never claims (griefing) → after d_s subdustd takes the VHTLC back
+//   B. and never claims (griefing) → after d_s arkswapd takes the VHTLC back
 //      through its own leaf and, once that refund confirms, cancels the HTLC.
 //
 // Moves the regtest clock (setmocktime, relative to MTP): run it alone or last.
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/vhtlc_executor_receive.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/vhtlc_executor_receive.test.ts
 
-const ARKD_URL = process.env.SUBDUSTD_ARKD_URL
-const CERT = process.env.SUBDUSTD_LND_CERT
-const MACAROON = process.env.SUBDUSTD_LND_MACAROON
-const SOCKET = process.env.SUBDUSTD_LND_SOCKET ?? '127.0.0.1:10009'
+const ARKD_URL = process.env.ARKSWAPD_ARKD_URL
+const CERT = process.env.ARKSWAPD_LND_CERT
+const MACAROON = process.env.ARKSWAPD_LND_MACAROON
+const SOCKET = process.env.ARKSWAPD_LND_SOCKET ?? '127.0.0.1:10009'
 const BITCOIND = process.env.REGTEST_BITCOIND_URL ?? 'http://localhost:18443'
 
 const sh = (container: string, ...args: string[]) =>
@@ -71,7 +71,7 @@ const peerPays = (bolt11: string) => {
 }
 const peerPaymentStatus = (hash: string): string | undefined =>
   peer('listpayments', '--include_incomplete', '--max_payments', '300').payments.find((p: any) => p.payment_hash === hash)?.status
-const knobs: SubdustKnobs = { sendWindowSecs: 3_600, receiveWindowSecs: 600, payMarginSecs: 60, blockTimeSecs: 30, sendFeePercent: 0.5 }
+const knobs: SwapKnobs = { sendWindowSecs: 3_600, receiveWindowSecs: 600, payMarginSecs: 60, blockTimeSecs: 30, sendFeePercent: 0.5 }
 
 describe.skipIf(!ARKD_URL || !CERT || !MACAROON)('the executor on a receive: the user unrolls the VHTLC', () => {
   const rpc = new BitcoindRpc({ url: BITCOIND, user: 'admin1', password: '123' })
@@ -101,7 +101,7 @@ describe.skipIf(!ARKD_URL || !CERT || !MACAROON)('the executor on a receive: the
     executor = new OnchainExecutor({ store, signer, provider: chain, network: 'regtest', lnd, receive: service, locks, log, emit: () => {}, pollMs: 1_000 })
     miner = await wallet.call<string>('getnewaddress', [])
     await wallet.call('sendtoaddress', [(await executor.fuel()).address, 0.001])
-    // subdustd's float: two 20,000-sat coins, one per scenario
+    // arkswapd's float: two 20,000-sat coins, one per scenario
     const addr = (await signer.receiveAddress()).encode()
     for (let i = 0; i < 2; i++) {
       const note = sh('arkd', 'arkd', 'note', '--amount', '21000')
@@ -156,7 +156,7 @@ describe.skipIf(!ARKD_URL || !CERT || !MACAROON)('the executor on a receive: the
     return { init, row, preimage, hash, user, userFuel, outpoint: { txid: txid!, vout: Number(vout) }, script }
   }
 
-  test('A: the user claims on chain → subdustd settles the payer’s HTLC from the preimage in that claim', async () => {
+  test('A: the user claims on chain → arkswapd settles the payer’s HTLC from the preimage in that claim', async () => {
     const s = await fundedAndUnrolled()
     await jumpPast(s.row.vhtlc!.claimDelaySecs)
     const claim = await signLeafSpendAtRate(
@@ -178,7 +178,7 @@ describe.skipIf(!ARKD_URL || !CERT || !MACAROON)('the executor on a receive: the
     await waitFor('the payer to see SUCCEEDED', () => (peerPaymentStatus(s.hash) === 'SUCCEEDED' ? true : undefined))
   }, 600_000)
 
-  test('B: the user unrolls and never claims → after d_s subdustd refunds on chain, then releases the payer', async () => {
+  test('B: the user unrolls and never claims → after d_s arkswapd refunds on chain, then releases the payer', async () => {
     const s = await fundedAndUnrolled()
     await jumpPast(s.row.vhtlc!.refundNoReceiverDelaySecs)
     await waitFor('refunded', () => (store.get(s.init.swapId)?.state === 'refunded' ? true : undefined))

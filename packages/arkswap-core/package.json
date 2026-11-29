@@ -1,0 +1,19 @@
+{
+  "name": "arkswap-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atomic Ark vtxo ⇄ Lightning swap protocol: scripts, tx builders, timing policy, funding selection, chain backends",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./polyfills": "./src/polyfills.ts"
+  },
+  "dependencies": {
+    "@arkade-os/sdk": "0.5.11",
+    "@scure/base": "2.4.0",
+    "@scure/btc-signer": "2.4.1",
+    "@noble/curves": "2.4.0",
+    "eventsource": "^5.1.1"
+  }
+}

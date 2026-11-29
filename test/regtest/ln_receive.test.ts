@@ -20,14 +20,14 @@ import { handleMakeInvoice } from '../../src/handlers/make_invoice'
 import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { createConnection, type Connection } from '../../src/nostr/connections'
 
-// The LN receive core (SM-44, D10) on the regtest-solver harness: NWC
-// make_invoice → subdustd hold invoice → the payer pays → the reconcile pass
+// The LN receive core (SM-44, D10) on the regtest-swap harness: NWC
+// make_invoice → arkswapd hold invoice → the payer pays → the reconcile pass
 // claims and settles, for a regular amount and a sub-dust zap. Run against a
-// subdustd built from this checkout (`regtest-solver.sh refresh-subdustd`).
+// arkswapd built from this checkout (`regtest-swap.sh refresh-arkswapd`).
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/ln_receive.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/ln_receive.test.ts
 
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 
@@ -43,11 +43,11 @@ const payers: ChildProcess[] = []
 const peerPays = (bolt11: string) =>
   payers.push(spawn('docker', ['exec', 'lnd-peer', 'lncli', '--network=regtest', 'payinvoice', '--force', bolt11], { stdio: 'ignore' }))
 
-describe.skipIf(!SUBDUSTD_URL)('LN receive core on regtest', () => {
+describe.skipIf(!ARKSWAPD_URL)('LN receive core on regtest', () => {
   let wallet: Wallet
   let db: Database
   let conn: Connection
-  const deps = (eventId: string) => ({ lightning: { subdustdUrl: SUBDUSTD_URL! }, db, conn, eventId, wallet, arkServerUrl: ARKD })
+  const deps = (eventId: string) => ({ lightning: { arkswapdUrl: ARKSWAPD_URL! }, db, conn, eventId, wallet, arkServerUrl: ARKD })
   const row = (eventId: string) =>
     db
       .query<{ state: string; amount_msat: number; fees_paid_msat: number; preimage: string | null; payment_hash: string }, [string]>(
@@ -58,7 +58,7 @@ describe.skipIf(!SUBDUSTD_URL)('LN receive core on regtest', () => {
   const settle = async (eventId: string) => {
     const until = Date.now() + 120_000
     while (Date.now() < until) {
-      await reconcileAtomicReceives({ wallet, subdustdUrl: SUBDUSTD_URL!, arkServerUrl: ARKD, db })
+      await reconcileAtomicReceives({ wallet, arkswapdUrl: ARKSWAPD_URL!, arkServerUrl: ARKD, db })
       if (row(eventId).state === 'settled') return row(eventId)
       await Bun.sleep(1000)
     }
@@ -91,7 +91,7 @@ describe.skipIf(!SUBDUSTD_URL)('LN receive core on regtest', () => {
     const settled = await settle('evt-1')
     expect(sha256(settled.preimage!)).toBe(r.payment_hash)
     expect(settled).toMatchObject({ amount_msat: 5_000_000, fees_paid_msat: 0 })
-    // The hold invoice lives on subdustd's LND; settled = the payer's HTLC resolved.
+    // The hold invoice lives on arkswapd's LND; settled = the payer's HTLC resolved.
     expect(JSON.parse(sh('exec', 'lnd', 'lncli', '--network=regtest', 'lookupinvoice', r.payment_hash)).state).toBe('SETTLED')
     const coins = await wallet.getSpendableVtxos({ withRecoverable: false } as never)
     expect(coins.map((v) => v.value)).toContain(5_000)

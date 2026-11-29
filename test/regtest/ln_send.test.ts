@@ -15,7 +15,7 @@ import {
   SingleKey,
   Wallet,
 } from '@arkade-os/sdk'
-import { lnDrainInvoiceSat } from '../../src/atomic/fees'
+import { lnDrainInvoiceSat } from 'arkswap-core'
 import { openDatabase } from '../../src/db'
 import { handlePayInvoice } from '../../src/handlers/pay_invoice'
 import { reconcileAtomicSendRows } from '../../src/ln_ledger'
@@ -23,13 +23,13 @@ import { sendLightning, type LightningRails } from '../../src/ln_send'
 import { createConnection, type Connection } from '../../src/nostr/connections'
 
 // The LN send core on the regtest harness, through the NWC pay_invoice
-// handler: since D11 every amount is the atomic send against subdustd — the
+// handler: since D11 every amount is the atomic send against arkswapd — the
 // row convention, the coin policy on its funding, a failed payment unwound,
 // the crash-window reconcile, and what a too-small wallet gets.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/ln_send.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/ln_send.test.ts
 
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 
@@ -66,11 +66,11 @@ const newWallet = () =>
   })
 const outpoints = async (w: Wallet) => (await w.getSpendableVtxos()).map((v) => `${v.txid}:${v.vout}:${v.value}`)
 
-describe.skipIf(!SUBDUSTD_URL)('LN send core on regtest', () => {
+describe.skipIf(!ARKSWAPD_URL)('LN send core on regtest', () => {
   let wallet: Wallet
   let db: Database
   let conn: Connection
-  const lightning: LightningRails = { subdustdUrl: SUBDUSTD_URL! }
+  const lightning: LightningRails = { arkswapdUrl: ARKSWAPD_URL! }
   const pay = (eventId: string, invoice: string, w = wallet, d = db, c = conn) =>
     handlePayInvoice({ lightning, db: d, conn: c, eventId, wallet: w, arkServerUrl: ARKD }, { invoice }) as Promise<{
       preimage: string
@@ -100,7 +100,7 @@ describe.skipIf(!SUBDUSTD_URL)('LN send core on regtest', () => {
     await wallet?.dispose()
   })
 
-  test('dust+ (D11): paid through subdustd; the row is settled by the NWC convention; our coin policy funded it', async () => {
+  test('dust+ (D11): paid through arkswapd; the row is settled by the NWC convention; our coin policy funded it', async () => {
     const big = (await wallet.getSpendableVtxos()).find((v) => v.value === 40_000)!
     const inv = peer('addinvoice', '--amt', '5000')
     const res = await pay('evt-1', inv.payment_request)

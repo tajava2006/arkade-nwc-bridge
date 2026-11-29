@@ -25,15 +25,15 @@ import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { decryptContent, encryptContent } from '../../src/nostr/crypto'
 import type { OutboxWatcher } from '../../src/nostr/outbox'
 
-// CLINK noffer receives (SM-45) on the regtest-solver harness: a payer's
-// kind-21001 request with a NIP-57 zap → our invoice from subdustd carrying
+// CLINK noffer receives (SM-45) on the regtest-swap harness: a payer's
+// kind-21001 request with a NIP-57 zap → our invoice from arkswapd carrying
 // the zap's description hash → the payer pays → the reconcile passes claim,
 // then publish the CLINK payment receipt (preimage) and the 9735 zap receipt
 // that commits to the invoice. Relay: the harness's strfry.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/clink_receive.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/clink_receive.test.ts
 
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const RELAY = process.env.REGTEST_NOSTR_RELAY ?? 'ws://localhost:7777'
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
@@ -57,7 +57,7 @@ const waitFor = async <T>(what: string, fn: () => Promise<T | undefined> | T | u
   throw new Error(`timeout waiting for ${what}`)
 }
 
-describe.skipIf(!SUBDUSTD_URL)('CLINK receive on regtest', () => {
+describe.skipIf(!ARKSWAPD_URL)('CLINK receive on regtest', () => {
   const serviceSk = generateSecretKey()
   const servicePub = getPublicKey(serviceSk)
   const payerSk = generateSecretKey()
@@ -80,7 +80,7 @@ describe.skipIf(!SUBDUSTD_URL)('CLINK receive on regtest', () => {
     })
     db = openDatabase(join(mkdtempSync(join(tmpdir(), 'bridge-clink-')), 'bridge.sqlite'))
     const outbox = { getOutboxRelays: () => [RELAY] } as unknown as OutboxWatcher
-    offers = startOfferService({ pool, db, secretKey: serviceSk, outbox, wallet, subdustdUrl: SUBDUSTD_URL, arkServerUrl: ARKD })
+    offers = startOfferService({ pool, db, secretKey: serviceSk, outbox, wallet, arkswapdUrl: ARKSWAPD_URL, arkServerUrl: ARKD })
     // Everything our service or the payer publishes that concerns the payer.
     closeSub = pool.subscribeMany([RELAY], { kinds: [21001, 9735], '#p': [payerPub, servicePub] }, { onevent: (e) => void seen.push(e) })
     await Bun.sleep(1500) // let both subscriptions land on the relay
@@ -141,7 +141,7 @@ describe.skipIf(!SUBDUSTD_URL)('CLINK receive on regtest', () => {
     await waitFor(
       'the receive to settle',
       async () => {
-        await reconcileAtomicReceives({ wallet, subdustdUrl: SUBDUSTD_URL!, arkServerUrl: ARKD, db })
+        await reconcileAtomicReceives({ wallet, arkswapdUrl: ARKSWAPD_URL!, arkServerUrl: ARKD, db })
         return new SqliteAtomicSwapRepository(db).getByPaymentHash(decoded.payment_hash)?.state === 'settled' ? true : undefined
       },
       240_000,

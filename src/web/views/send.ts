@@ -12,7 +12,7 @@ import {
   type VtxoBuckets,
 } from '../../send'
 import { AUTO_REFRESH_THRESHOLD_SECONDS } from '../../auto_refresh'
-import { lnDrainInvoiceSat } from '../../atomic/fees'
+import { lnDrainInvoiceSat } from 'arkswap-core'
 
 // "3 days" / "12 hours" / "90 minutes" — the largest unit that divides
 // cleanly, for the Refresh copy here and the FAQ's refresh answer.
@@ -121,7 +121,7 @@ export function renderOffboardsFragment(rows: OffboardRow[]): RawHtml {
  * Refresh needed. Lightning: the atomic send can fund exactly invoice + fee
  * (no change), so it empties the spendable balance when the invoice is the
  * amount lnDrainInvoiceSat finds — not at the few totals the rounded-up fee
- * can't hit. Amounts come from arkInfo and subdustd's fee rule, never hardcoded.
+ * can't hit. Amounts come from arkInfo and arkswapd's fee rule, never hardcoded.
  */
 function drainHint(arkInfo: OperatorInfo, buckets: VtxoBuckets, lnFeePercent: number | null): RawHtml {
   if (buckets.roundTotalSat === 0) return html``

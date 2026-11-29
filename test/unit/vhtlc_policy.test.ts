@@ -61,7 +61,7 @@ describe('usesVhtlc — dust decides the script', () => {
   })
 })
 
-describe('send timeouts (sender = user, receiver = subdustd)', () => {
+describe('send timeouts (sender = user, receiver = arkswapd)', () => {
   const t = sendTimeouts(p, sendArgs)
 
   test('every CSV is a 512-second multiple arkd will spend', () => {
@@ -69,12 +69,12 @@ describe('send timeouts (sender = user, receiver = subdustd)', () => {
     expect(t.refundLocktime).toBe(NOW + 324_000)
   })
 
-  test('S1: the user unrolls at funding and settles at the HTLC’s last block — subdustd’s claim still lands first', () => {
+  test('S1: the user unrolls at funding and settles at the HTLC’s last block — arkswapd’s claim still lands first', () => {
     const maxHtlcBlocks = Math.ceil((324_000 - 600) / 600)
     expect(t.refundNoReceiverDelaySecs).toBeGreaterThanOrEqual(slow(maxHtlcBlocks + K) + p.mtpLagSecs)
   })
 
-  test('C1: subdustd’s on-chain claim matures K slow blocks before the user’s leaf', () => {
+  test('C1: arkswapd’s on-chain claim matures K slow blocks before the user’s leaf', () => {
     expect(t.refundNoReceiverDelaySecs).toBeGreaterThanOrEqual(t.claimDelaySecs + slow(K))
   })
 
@@ -83,7 +83,7 @@ describe('send timeouts (sender = user, receiver = subdustd)', () => {
   })
 })
 
-describe('checkSendOffer — the user vets subdustd’s send terms before funding', () => {
+describe('checkSendOffer — the user vets arkswapd’s send terms before funding', () => {
   const own = sendTimeouts(p, sendArgs)
   const vet = (o: OfferedVhtlc) => checkSendOffer(p, o, { nowSecs: NOW, maxWindowSecs: 324_000, payMarginSecs: 600, blockTimeSecs: 600 })
 
@@ -101,7 +101,7 @@ describe('checkSendOffer — the user vets subdustd’s send terms before fundin
   })
 })
 
-describe('receive timeouts (sender = subdustd, receiver = user)', () => {
+describe('receive timeouts (sender = arkswapd, receiver = user)', () => {
   const INVOICE_EXPIRY = 21_600
   const t = receiveTimeouts(p, NOW, INVOICE_EXPIRY)
 
@@ -114,7 +114,7 @@ describe('receive timeouts (sender = subdustd, receiver = user)', () => {
     expect(t.refundLocktime - paidAt).toBeGreaterThanOrEqual(t.claimDelaySecs + slow(p.detectBlocks + U + K))
   })
 
-  test('C1/R5: the user’s claim leaf beats subdustd’s by K slow blocks', () => {
+  test('C1/R5: the user’s claim leaf beats arkswapd’s by K slow blocks', () => {
     expect(t.refundNoReceiverDelaySecs).toBeGreaterThanOrEqual(t.claimDelaySecs + slow(K))
   })
 
@@ -132,7 +132,7 @@ describe('checkReceiveBeforeClaim — the user vets a funded receive before show
   const own = receiveTimeouts(p, NOW, 0)
   const fresh = { nowSecs: NOW, batchExpirySecs: own.refundLocktime + receiveFundingMarginSecs(p) }
 
-  test('subdustd’s own terms on a coin it may fund from pass', () => expect(checkReceiveBeforeClaim(p, own, fresh)).toEqual([]))
+  test('arkswapd’s own terms on a coin it may fund from pass', () => expect(checkReceiveBeforeClaim(p, own, fresh)).toEqual([]))
 
   test('R1: too little time left to beat T on chain → no claim', () => {
     const late = { ...fresh, nowSecs: own.refundLocktime - own.claimDelaySecs - slow(p.detectBlocks + U + K) + 1 }
@@ -144,7 +144,7 @@ describe('checkReceiveBeforeClaim — the user vets a funded receive before show
     expect(checkReceiveBeforeClaim(p, own, expiring).join()).toContain('unroll needs')
   })
 
-  test('C1/R5: subdustd’s leaf maturing with or before ours → no claim', () => {
+  test('C1/R5: arkswapd’s leaf maturing with or before ours → no claim', () => {
     expect(checkReceiveBeforeClaim(p, { ...own, refundNoReceiverDelaySecs: own.claimDelaySecs }, fresh).join()).toContain('doesn')
   })
 

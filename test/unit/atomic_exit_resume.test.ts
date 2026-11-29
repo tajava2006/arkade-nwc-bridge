@@ -12,7 +12,7 @@ import { createOrRestartExitOp, setExitOpState, SWAP_EXIT_RETRY_SECS } from '../
 
 // A send the exit engine took on chain (F32_VHTLC_PLAN S4) is reconciled from
 // its exit op, not from an offchain refund: swept → refunded, a failed exit is
-// restarted (with a backoff), and subdustd turning up with a preimage that
+// restarted (with a backoff), and arkswapd turning up with a preimage that
 // opens the hash books the send as paid. The full bridge schema, since the
 // exit tables live there.
 
@@ -28,7 +28,7 @@ const deps = (): AtomicSendDeps => ({
   wallet: {} as Wallet,
   arkServerUrl: 'http://ark',
   db,
-  subdustdUrl: 'http://subdustd',
+  arkswapdUrl: 'http://arkswapd',
   startExit: (t, v) => exits.push([t, v]),
 })
 const mustNotRefund = async (): Promise<never> => {
@@ -50,7 +50,7 @@ function plant(id: string, paymentHash: string): void {
   repo.transition(id, 'funded')
   repo.transition(id, 'ln_inflight')
 }
-const subdustdSays = (body: unknown) => {
+const arkswapdSays = (body: unknown) => {
   globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 200 })) as unknown as typeof fetch
 }
 
@@ -69,7 +69,7 @@ describe('resumeAtomicSends with the swap on chain', () => {
     plant('s1', 'aa'.repeat(32))
     createOrRestartExitOp(db, TXID, 0)
     setExitOpState(db, TXID, 0, 'swept', { sweepTxid: 'ee'.repeat(32) })
-    subdustdSays({ state: 'ln_inflight' })
+    arkswapdSays({ state: 'ln_inflight' })
     const r = await resumeAtomicSends(deps(), mustNotRefund)
     expect(r.refunded).toEqual(['s1'])
     expect(repo.get('s1')?.state).toBe('refunded')
@@ -79,7 +79,7 @@ describe('resumeAtomicSends with the swap on chain', () => {
     plant('s2', 'bb'.repeat(32))
     createOrRestartExitOp(db, TXID, 0)
     setExitOpState(db, TXID, 0, 'failed', { error: 'TRUC-violation' })
-    subdustdSays({ state: 'ln_inflight' })
+    arkswapdSays({ state: 'ln_inflight' })
     await resumeAtomicSends(deps(), mustNotRefund)
     expect(exits).toEqual([]) // just failed: wait
     db.query('UPDATE exit_ops SET updated_at = ?').run(NOW - SWAP_EXIT_RETRY_SECS - 1)
@@ -89,11 +89,11 @@ describe('resumeAtomicSends with the swap on chain', () => {
     expect(repo.get('s2')?.state).toBe('ln_inflight')
   })
 
-  test('subdustd back with the preimage → claimed (the LN payment is proven), preimage on the row', async () => {
+  test('arkswapd back with the preimage → claimed (the LN payment is proven), preimage on the row', async () => {
     const preimage = randomBytes(32).toString('hex')
     plant('s3', sha256(preimage))
     createOrRestartExitOp(db, TXID, 0)
-    subdustdSays({ state: 'claimed', preimage })
+    arkswapdSays({ state: 'claimed', preimage })
     const r = await resumeAtomicSends(deps(), mustNotRefund)
     expect(r.claimed).toEqual(['s3'])
     expect(repo.get('s3')).toMatchObject({ state: 'claimed', preimage })
@@ -102,7 +102,7 @@ describe('resumeAtomicSends with the swap on chain', () => {
   test('a "claimed" whose preimage does not open the hash proves nothing → still exiting', async () => {
     plant('s4', 'cc'.repeat(32))
     createOrRestartExitOp(db, TXID, 0)
-    subdustdSays({ state: 'claimed', preimage: 'dd'.repeat(32) })
+    arkswapdSays({ state: 'claimed', preimage: 'dd'.repeat(32) })
     const r = await resumeAtomicSends(deps(), mustNotRefund)
     expect(r.claimed).toEqual([])
     expect(r.waiting).toBe(1)

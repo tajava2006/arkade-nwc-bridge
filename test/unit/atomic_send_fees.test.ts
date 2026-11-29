@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { lnDrainInvoiceSat, maxSendFeeSats, sendFeeSats } from '../../src/atomic/fees'
-import { routingFeeLimitSat } from '../../subdustd/api/send'
+import { lnDrainInvoiceSat, maxSendFeeSats, sendFeeSats } from 'arkswap-core'
+import { routingFeeLimitSat } from '../../packages/arkswapd/api/send'
 
 // D11: atomic sends carry any amount, so the fee rules have to hold past dust.
 describe('atomic send fees at any amount', () => {
@@ -11,7 +11,7 @@ describe('atomic send fees at any amount', () => {
     expect(maxSendFeeSats(4_294_967, 330)).toBe(42_950)
   })
 
-  test("subdustd's 0.5% always fits under the bridge's cap", () => {
+  test("arkswapd's 0.5% always fits under the bridge's cap", () => {
     for (const a of [1, 21, 329, 330, 1_000, 66_000, 66_001, 100_000, 4_294_967, 50_000_000]) {
       expect(sendFeeSats(a, 0.5)).toBeLessThanOrEqual(maxSendFeeSats(a, 330))
     }

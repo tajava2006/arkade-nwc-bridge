@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { SwapDirection } from '../../src/atomic/params'
+import { SwapDirection } from 'arkswap-core'
 import {
   DuplicateSwapError,
   SqliteAtomicSwapRepository,

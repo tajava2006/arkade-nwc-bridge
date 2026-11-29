@@ -7,7 +7,7 @@ import {
   MultisigTapscript,
   VtxoScript,
 } from '@arkade-os/sdk'
-import { AtomicVtxoScript, hashlockConditionScript, ripemd160 } from '../../src/atomic/script'
+import { AtomicVtxoScript, hashlockConditionScript, ripemd160 } from 'arkswap-core'
 
 // Fixed vectors: F/C/S are the secp256k1 generator's 1×/2×/3× x-only keys
 // (privkeys 1,2,3) — deterministic and valid on-curve so VtxoScript accepts

@@ -5,8 +5,8 @@ import { hex } from '@scure/base'
 import { Address, OutScript } from '@scure/btc-signer'
 import { SingleKey, timelockToSequence } from '@arkade-os/sdk'
 import { buildVhtlc, signLeafSpend, signLeafSpendAtRate, roleLeaves } from '../../src/atomic'
-import { BitcoindOnchainProvider, BitcoindRpc } from '../../src/chain/bitcoind'
-import { findSpender } from '../../src/chain/spender'
+import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
+import { findSpender } from 'arkswap-core'
 
 /**
  * Hand the clock back after a jump. setmocktime 0 only works while the chain's
@@ -28,10 +28,10 @@ const releaseClock = async (rpc: { call<T>(m: string, p?: unknown[]): Promise<T>
 // hand-laid condition witness. Delays are tiny (onchain-only; arkd never sees
 // this script) and the clock moves with setmocktime, ~20 minutes, then back.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/vhtlc_onchain_leaf.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/vhtlc_onchain_leaf.test.ts
 
 const BITCOIND = process.env.REGTEST_BITCOIND_URL ?? 'http://localhost:18443'
-const RUN = !!process.env.SUBDUSTD_URL
+const RUN = !!process.env.ARKSWAPD_URL
 
 const REGTEST = { bech32: 'bcrt', pubKeyHash: 0x6f, scriptHash: 0xc4, wif: 0xef }
 const sha256 = (b: Uint8Array) => Uint8Array.from(createHash('sha256').update(b).digest())
@@ -126,7 +126,7 @@ describe.skipIf(!RUN)('VHTLC on-chain leaves on regtest', () => {
     expect((await chain.getTxStatus(claim.id)).confirmed).toBe(true)
     expect((await chain.getTxStatus(refund.id)).confirmed).toBe(true)
 
-    // How subdustd learns a preimage revealed on chain: the claim input's witness carries it second.
+    // How arkswapd learns a preimage revealed on chain: the claim input's witness carries it second.
     const spender = await findSpender(chain, fundedClaim.txid, fundedClaim.vout, fundedHeight)
     expect(spender?.txid).toBe(claim.id)
     expect(hex.encode(spender!.witness[1]!)).toBe(hex.encode(preimage))

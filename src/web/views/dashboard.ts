@@ -142,7 +142,7 @@ function onboardingFeeNote(program: string | undefined): string {
 
 /**
  * The Lightning card's fee sentence. Receives are 1:1 — every receive is an
- * atomic receive against the operator's subdustd, which charges nothing on
+ * atomic receive against the operator's arkswapd, which charges nothing on
  * that leg (D10) — so there is no fee table to follow any more.
  */
 function lnReceiveFeeNote(): string {

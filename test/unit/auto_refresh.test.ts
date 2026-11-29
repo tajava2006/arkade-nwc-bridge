@@ -6,7 +6,7 @@ import {
   needsRefresh,
 } from '../../src/auto_refresh'
 import { VTXO_RENEW_THRESHOLD_SECONDS } from '../../src/wallet'
-import { policyFor, sendFundingMinLifeSecs } from '../../src/atomic/vhtlc'
+import { policyFor, sendFundingMinLifeSecs } from 'arkswap-core'
 import { MAX_ACCEPTED_SEND_WINDOW_SECS } from '../../src/atomic/send'
 
 const DUST = 330n

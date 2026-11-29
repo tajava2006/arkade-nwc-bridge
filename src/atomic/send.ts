@@ -35,33 +35,33 @@ import {
   type SwapScript,
   type VhtlcDelays,
 } from './index'
-import { maxSendFeeSats } from './fees'
+import { maxSendFeeSats } from 'arkswap-core'
 import { postJson } from './http'
-import { confirmSpent as confirmClaimSpent, hrp, timelockType, toXOnly } from './ark_util'
+import { confirmSpent as confirmClaimSpent, hrp, timelockType, toXOnly } from 'arkswap-core'
 import { captureVtxo, expirySec, vtxoStatus } from '../exit/proof_sync'
 import { makeExitCostOracle } from '../exit/cost_oracle'
 import { gcOrphanProofs, getVaultVtxo, removeVtxo } from '../exit/vault'
 import { findExitOp, shouldRetrySwapExit } from '../exit/ops'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { selectSpendInputs } from '../coin_select'
+import { selectSpendInputs } from 'arkswap-core'
 import type { NotifyFn } from '../nostr/notifier'
 
 // Bridge side of the atomic sub-dust SEND (ARK -> LN). The bridge is the funder
 // (F): it funds a 4-leaf shared vtxo, pre-signs the claim split, and hands the
-// presigs to subdustd, which pays the invoice and claims its amount `a`. If subdustd
+// presigs to arkswapd, which pays the invoice and claims its amount `a`. If arkswapd
 // never pays, the bridge reclaims the full funding after T (refund executor,
 // wired at boot). Trustless for the user: worst case is unilateral exit.
 //
 // The sub-dust branch of ln_send.ts, and the only one. Everything the bridge
-// needs to verify is local — subdustd can't take more than the pre-signed `a`.
+// needs to verify is local — arkswapd can't take more than the pre-signed `a`.
 
 export interface AtomicSendDeps {
   wallet: Wallet
   /** ASP (arkd) REST base — for server params + funding lookup. */
   arkServerUrl: string
   db: Database
-  /** subdustd's API base (no /v2 suffix). */
-  subdustdUrl: string
+  /** arkswapd's API base (no /v2 suffix). */
+  arkswapdUrl: string
   /**
    * Esplora REST base (optional). When set, the refund path estimates the
    * chain's MTP before submitting — a submit while blocktime < T is not just
@@ -72,7 +72,7 @@ export interface AtomicSendDeps {
   /** Operator DM sink — fire-and-forget, never awaited on the swap path. */
   notify?: NotifyFn
   /**
-   * Hand a vault vtxo to the exit engine. A send stuck past T — subdustd gone
+   * Hand a vault vtxo to the exit engine. A send stuck past T — arkswapd gone
    * and the arkd signer refusing the T refund (F32_VHTLC_PLAN S4) — is unrolled
    * before its batch can be swept, and comes back through our lone leaf.
    */
@@ -80,12 +80,12 @@ export interface AtomicSendDeps {
 }
 
 export interface AtomicSendResult {
-  /** sats that left the wallet net of the returned change (invoice amount + subdustd feeSats) */
+  /** sats that left the wallet net of the returned change (invoice amount + arkswapd feeSats) */
   amount: number
   preimage: string
   /** funding arkTxid */
   txid: string
-  /** subdustd swap id — lets the NWC ledger row link to the atomic swap for resize-safe reconcile */
+  /** arkswapd swap id — lets the NWC ledger row link to the atomic swap for resize-safe reconcile */
   swapId: string
 }
 
@@ -95,17 +95,17 @@ interface InitResponse {
   refundLocktime: number
   exitDelay: string
   /**
-   * BIP68 delay of subdustd's OWN wallet script — its claim output must be built
+   * BIP68 delay of arkswapd's OWN wallet script — its claim output must be built
    * with this, not exitDelay: they differ when boltz shares the fulmine wallet
    * key (fulmine pins its delay at wallet init — mainnet hardcode 605184).
-   * Absent on older subdustd → fall back to exitDelay.
+   * Absent on older arkswapd → fall back to exitDelay.
    */
   boltzScriptDelay?: string
   /**
-   * Fee (sats) subdustd reserves in the claim split for fronting the LN routing
+   * Fee (sats) arkswapd reserves in the claim split for fronting the LN routing
    * cost. Taken verbatim — the split must be byte-identical on both sides, so
    * mirroring a percent formula would risk ±1 ceil disagreements (= hard
-   * presig rejection). Absent on older subdustd → 0.
+   * presig rejection). Absent on older arkswapd → 0.
    */
   feeSats?: number
   dust: number
@@ -116,15 +116,15 @@ interface InitResponse {
 }
 
 /**
- * The longest T we let subdustd set on a send. It runs 90h (the window was
+ * The longest T we let arkswapd set on a send. It runs 90h (the window was
  * widened for an LSP route needing 435 blocks); a little slack above that.
  * checkSendOffer also caps d_s from it, so a server can't park our on-chain
  * fallback for weeks.
  */
 export const MAX_ACCEPTED_SEND_WINDOW_SECS = 96 * 3600
-/** subdustd's pay margin and block time (its config, mirrored only to bound d_s). */
-const SUBDUSTD_PAY_MARGIN_SECS = 600
-const SUBDUSTD_BLOCK_SECS = 600
+/** arkswapd's pay margin and block time (its config, mirrored only to bound d_s). */
+const ARKSWAPD_PAY_MARGIN_SECS = 600
+const ARKSWAPD_BLOCK_SECS = 600
 
 /** The send's script, rebuilt from its row: the VHTLC when the row carries its delays, else the 4-leaf. */
 function sendScriptForRow(swap: AtomicSwapRow, userXOnly: Uint8Array, serverXOnly: Uint8Array): SwapScript {
@@ -149,11 +149,11 @@ function sendScriptForRow(swap: AtomicSwapRow, userXOnly: Uint8Array, serverXOnl
 }
 
 
-/** Funding-input batch expiry must clear T by this (mirror of subdustd's payMargin). */
+/** Funding-input batch expiry must clear T by this (mirror of arkswapd's payMargin). */
 const FUNDING_MARGIN_SECS = 600
 
 /**
- * Swap ids a live atomicSubdustSend call is currently driving (F19). The
+ * Swap ids a live atomicSend call is currently driving (F19). The
  * reconciler must skip these: the F15 pre-pass cannot tell a crash remnant
  * from a send inside its funding→setFundingOutpoint window (both read as
  * 'init' + no outpoint + coin on-chain), and markClaimed would race the live
@@ -169,17 +169,17 @@ export const inflightSends = new Set<string>()
 export class AtomicInsufficientFunds extends Error {}
 
 // confirmClaimSpent = the shared confirmSpent poll (verify-before-bookkeep, F4):
-// subdustd replying `status: 'claimed'` is NOT proof it spent our funding — only the
+// arkswapd replying `status: 'claimed'` is NOT proof it spent our funding — only the
 // indexer showing the outpoint spent is. Imported (aliased) from ./ark_util.
 
 /**
  * Send an amount over LN through the atomic path (any size since D11). The bridge funds a
  * shared vtxo from its own vtxos spent WHOLE (V′ = a + fee or V′ ≥ a + fee + dust, no funding
- * change), pre-signs the split, then subdustd pays + claims a (+ its advertised
+ * change), pre-signs the split, then arkswapd pays + claims a (+ its advertised
  * feeSats — it fronts the LN routing cost). The claim change V′ − a − fee comes
  * back as one regular vtxo; net wallet cost is a + fee.
  */
-export async function atomicSubdustSend(
+export async function atomicSend(
   deps: AtomicSendDeps,
   invoice: string,
   invoiceSats: number,
@@ -200,27 +200,27 @@ export async function atomicSubdustSend(
 
   const userXOnly = toXOnly(await deps.wallet.identity.xOnlyPublicKey())
 
-  // 1. init — subdustd returns its pubkey + T + d (commits no capital).
-  const init = await postJson<InitResponse>(`${deps.subdustdUrl}/v2/subdust/atomic/send/init`, {
+  // 1. init — arkswapd returns its pubkey + T + d (commits no capital).
+  const init = await postJson<InitResponse>(`${deps.arkswapdUrl}/v1/swap/send/init`, {
     invoice,
     userPubkey: hex.encode(userXOnly),
   })
   const peerXOnly = toXOnly(hex.decode(init.boltzPubkey))
   const T = BigInt(init.refundLocktime)
   const d = BigInt(init.exitDelay)
-  // subdustd's advertised fee, sanity-capped: it rides on OUR funding, so refuse
+  // arkswapd's advertised fee, sanity-capped: it rides on OUR funding, so refuse
   // anything a sane operator wouldn't configure before locking coins to it. The
   // cap scales with the amount (dust+ sends, D11): 1% or dust, whichever is more.
   const fee = init.feeSats ?? 0
   if (!Number.isInteger(fee) || fee < 0 || fee > maxSendFeeSats(a, dust)) {
-    throw new Error(`subdustd advertised an unreasonable feeSats ${init.feeSats} — refusing to fund`)
+    throw new Error(`arkswapd advertised an unreasonable feeSats ${init.feeSats} — refusing to fund`)
   }
 
-  // 2. the swap script (funder = user, claimer = subdustd). subdustd picks it by
+  // 2. the swap script (funder = user, claimer = arkswapd). arkswapd picks it by
   // amount (vhtlc.ts usesVhtlc): the VHTLC for dust+, whose terms we vet before
   // locking a coin to them; the 4-leaf for sub-dust. Either is safe for US as
-  // the sender — F32's send-side hole hurts subdustd, not the funder.
-  if (init.script === 'vhtlc' && !init.vhtlc) throw new Error('subdustd offered a VHTLC without its delays — refusing to fund')
+  // the sender — F32's send-side hole hurts arkswapd, not the funder.
+  if (init.script === 'vhtlc' && !init.vhtlc) throw new Error('arkswapd offered a VHTLC without its delays — refusing to fund')
   const vhtlc = init.script === 'vhtlc' ? init.vhtlc : undefined
   const policy = policyFor(Number(info.unilateralExitDelay), info.network)
   const nowS = Math.floor(Date.now() / 1000)
@@ -228,10 +228,10 @@ export async function atomicSubdustSend(
     const problems = checkSendOffer(policy, { refundLocktime: init.refundLocktime, ...vhtlc }, {
       nowSecs: nowS,
       maxWindowSecs: MAX_ACCEPTED_SEND_WINDOW_SECS,
-      payMarginSecs: SUBDUSTD_PAY_MARGIN_SECS,
-      blockTimeSecs: SUBDUSTD_BLOCK_SECS,
+      payMarginSecs: ARKSWAPD_PAY_MARGIN_SECS,
+      blockTimeSecs: ARKSWAPD_BLOCK_SECS,
     })
-    if (problems.length > 0) throw new Error(`subdustd's VHTLC terms refused before funding: ${problems.join('; ')}`)
+    if (problems.length > 0) throw new Error(`arkswapd's VHTLC terms refused before funding: ${problems.join('; ')}`)
   }
   const script: SwapScript = vhtlc
     ? buildVhtlc({
@@ -251,7 +251,7 @@ export async function atomicSubdustSend(
       })
 
   // 3. fund the shared vtxo with our own vtxos spent WHOLE (same selection the
-  // subdustd receive funder uses — ascending accumulation until V is covered, so
+  // arkswapd receive funder uses — ascending accumulation until V is covered, so
   // the smallest fragments get consolidated by the returning change). No
   // funding change ⇒ the wallet can never be left with a sub-dust remainder
   // here; the claim split returns V′ − a − fee, which is 0 (no change output,
@@ -265,7 +265,7 @@ export async function atomicSubdustSend(
   // (SDK 0.5 port: 0.4 read getVtxos here; 0.5's getVtxos is the raw
   // reporting read and must not feed send({ selectedVtxos }).)
   const ownVtxos = await deps.wallet.getSpendableVtxos({ withRecoverable: false })
-  // Eligibility (regular / spendable / outlasts T) is the vendored rule subdustd
+  // Eligibility (regular / spendable / outlasts T) is the vendored rule arkswapd
   // shares; WHICH eligible coin to burn is a bridge-only policy, so the
   // ascending-by-value accumulation is replaced by the exit-cost-aware selector
   // (coin_select.ts). The funding tx is whole-input (no remainder there); the
@@ -300,7 +300,7 @@ export async function atomicSubdustSend(
   // recoverable (refund after T); peerPubkey/exitDelay make the row
   // self-contained for the offline refund path. NOT earlier: a pre-funding
   // failure (insufficient balance above) must not leave an 'init' row behind
-  // that blocks retrying the same invoice — subdustd's /send/init is idempotent for
+  // that blocks retrying the same invoice — arkswapd's /send/init is idempotent for
   // an unfunded row, so the retry gets the same swapId and this create runs
   // cleanly (F17).
   // Registered before the row exists (same sync block — no await between),
@@ -355,7 +355,7 @@ export async function atomicSubdustSend(
     const { shared, coin } = await locateFunding(indexer, script, Vp, txid)
     repo.setFundingOutpoint(init.swapId, `${shared.txid}:${shared.vout}`)
 
-    // Mirror the shared vtxo's exit material into the vault before subdustd gets to
+    // Mirror the shared vtxo's exit material into the vault before arkswapd gets to
     // act: it lives at a script address the wallet never lists, so ProofSync
     // alone would leave it invisible — and the ASP dying mid-swap is exactly
     // when the pre-signed chain is needed (ATOMIC_SUBDUST_PLAN.md §8).
@@ -375,10 +375,10 @@ export async function atomicSubdustSend(
       console.warn(`atomic send ${init.swapId}: vault capture failed (swap unaffected):`, err)
     }
 
-    // 4. 4-leaf only: compute the split + pre-sign the claim pair. subdustd's
-    // output uses subdustd's own wallet-script delay (boltzScriptDelay) —
-    // building it with d would make subdustd's sendFund reconstruction reject
-    // our presigs. A VHTLC needs no presig: its claim leaf is subdustd + server
+    // 4. 4-leaf only: compute the split + pre-sign the claim pair. arkswapd's
+    // output uses arkswapd's own wallet-script delay (boltzScriptDelay) —
+    // building it with d would make arkswapd's sendFund reconstruction reject
+    // our presigs. A VHTLC needs no presig: its claim leaf is arkswapd + server
     // + preimage, and the preimage is the consent.
     let presig: AtomicPresig | undefined
     if (!vhtlc) {
@@ -395,7 +395,7 @@ export async function atomicSubdustSend(
         fundingValue: Vp,
         amount: a,
         dust,
-        // subdustd's advertised fee — folded into its claim output (a + fee, one
+        // arkswapd's advertised fee — folded into its claim output (a + fee, one
         // note). Must mirror its sendFund reconstruction exactly.
         feeSats: fee,
       })
@@ -404,12 +404,12 @@ export async function atomicSubdustSend(
     }
     repo.transition(init.swapId, 'funded')
 
-    // 5. hand subdustd the presigs → it verifies, pays, claims. Handing them over =
-    // subdustd's LN pay is now in flight (the state machine requires this hop:
+    // 5. hand arkswapd the presigs → it verifies, pays, claims. Handing them over =
+    // arkswapd's LN pay is now in flight (the state machine requires this hop:
     // claimed/refund_wait are only reachable from ln_inflight, not funded).
     repo.transition(init.swapId, 'ln_inflight')
     const fund = await postJson<{ status: string; preimage?: string; error?: string }>(
-      `${deps.subdustdUrl}/v2/subdust/atomic/send/fund`,
+      `${deps.arkswapdUrl}/v1/swap/send/fund`,
       { swapId: init.swapId, fundingOutpoint: `${shared.txid}:${shared.vout}`, ...(presig ? { presigs: presig } : {}) },
     )
     if (fund.status !== 'claimed' || fund.preimage === undefined) {
@@ -419,7 +419,7 @@ export async function atomicSubdustSend(
         () =>
           `send: LN pay failed (${fund.error || fund.status}) — reclaiming the funding [hash ${paymentHash.slice(0, 8)}]`,
       )
-      // Unwind here, while subdustd is on the line and has just declared the pay
+      // Unwind here, while arkswapd is on the line and has just declared the pay
       // terminally failed — otherwise V sits locked until T. Best-effort by
       // construction: any throw below leaves the row in refund_wait exactly as
       // before, and the T-refund executor is still its backstop.
@@ -442,11 +442,11 @@ export async function atomicSubdustSend(
           (unwound ? 'funding already returned' : 'funds refundable after T'),
       )
     }
-    // Verify-before-bookkeep (F4): confirm subdustd actually spent our funding before
+    // Verify-before-bookkeep (F4): confirm arkswapd actually spent our funding before
     // terminal-claiming + releasing the vault row. The LN payment already
     // succeeded (we hold the preimage), so we still report success either way —
     // but if the claim hasn't landed on-chain we keep the swap recoverable in
-    // ln_inflight so the refund executor reclaims V after T (subdustd can't have it
+    // ln_inflight so the refund executor reclaims V after T (arkswapd can't have it
     // both ways: it took V, or we get it back).
     // The preimage goes on the row first, whichever branch follows: if we die
     // before the caller settles its NWC row, the crash-window reconcile
@@ -461,7 +461,7 @@ export async function atomicSubdustSend(
       releaseVaultRow(deps.db, shared.txid, shared.vout)
     } else {
       console.warn(
-        `atomic send ${init.swapId}: subdustd reported claimed but the shared vtxo isn't spent per the indexer — keeping recoverable (F4); refund executor reclaims V after T`,
+        `atomic send ${init.swapId}: arkswapd reported claimed but the shared vtxo isn't spent per the indexer — keeping recoverable (F4); refund executor reclaims V after T`,
       )
     }
     // After the F4 if/else on purpose: the LN payment succeeded either way
@@ -539,19 +539,19 @@ async function estimateMtp(esploraUrl: string): Promise<number | undefined> {
 
 /**
  * Reclaim the full funding V of a send swap through the refund leaf (CLTV T,
- * F+server — no subdustd involvement). Callable from the dashboard and the boot
+ * F+server — no arkswapd involvement). Callable from the dashboard and the boot
  * refund executor; rebuilds the 4-leaf script from the swap row alone
- * (peerPubkey/exitDelay), so it works even if subdustd is gone for good.
+ * (peerPubkey/exitDelay), so it works even if arkswapd is gone for good.
  */
 export async function refundAtomicSend(
-  deps: Omit<AtomicSendDeps, 'subdustdUrl'>,
+  deps: Omit<AtomicSendDeps, 'arkswapdUrl'>,
   swapId: string,
 ): Promise<AtomicRefundResult> {
   const repo = new SqliteAtomicSwapRepository(deps.db)
   const swap = repo.get(swapId)
   if (!swap) throw new Error(`unknown swap ${swapId}`)
   if (swap.direction !== SwapDirection.Send) {
-    throw new Error('only send swaps are refundable from this side (receive refunds are subdustd\'s)')
+    throw new Error('only send swaps are refundable from this side (receive refunds are arkswapd\'s)')
   }
   if (!['funded', 'ln_inflight', 'refund_wait'].includes(swap.state)) {
     throw new Error(`swap is ${swap.state} — nothing to refund`)
@@ -592,7 +592,7 @@ export async function refundAtomicSend(
   const { vtxos } = await indexer.getVtxos({ scripts: [hex.encode(script.pkScript)], spendableOnly: true })
   const coin = vtxos.find((x) => x.txid === txid && x.vout === vout)
   if (!coin) {
-    throw new Error('shared vtxo not found or already spent — subdustd may have claimed after all; check the swap status')
+    throw new Error('shared vtxo not found or already spent — arkswapd may have claimed after all; check the swap status')
   }
 
   const ourAddr = ArkAddress.decode(await deps.wallet.getAddress())
@@ -669,7 +669,7 @@ export interface AtomicCancelResult {
 
 /**
  * Unwind a failed send NOW instead of at T. F pre-signs a full-value spend of
- * the shared vtxo back to itself over the cancel leaf and asks subdustd to
+ * the shared vtxo back to itself over the cancel leaf and asks arkswapd to
  * co-sign + submit.
  *
  * This is the atomic path's equivalent of the VHTLC's collaborative refund,
@@ -678,9 +678,9 @@ export interface AtomicCancelResult {
  * entire send window (72h on mainnet) — and under consolidate-all that vtxo is
  * the entire balance.
  *
- * Trust is unchanged either way: subdustd can only co-sign the exact tx we built
+ * Trust is unchanged either way: arkswapd can only co-sign the exact tx we built
  * (it rebuilds and compares), and a refusal just leaves us on the T-refund we
- * already had. Cancel and claim spend the SAME outpoint, so a subdustd that pays
+ * already had. Cancel and claim spend the SAME outpoint, so a arkswapd that pays
  * after reporting failure loses the race — it cannot take the funding and the
  * LN amount both.
  */
@@ -713,13 +713,13 @@ export async function cancelAtomicSend(deps: AtomicSendDeps, swapId: string): Pr
   const { vtxos } = await indexer.getVtxos({ scripts: [hex.encode(script.pkScript)], spendableOnly: true })
   const coin = vtxos.find((x) => x.txid === txid && x.vout === vout)
   if (!coin) {
-    throw new Error('shared vtxo not found or already spent — subdustd may have claimed after all; check the swap status')
+    throw new Error('shared vtxo not found or already spent — arkswapd may have claimed after all; check the swap status')
   }
 
   const ourAddr = ArkAddress.decode(await deps.wallet.getAddress())
   const shared: SharedVtxo = { txid, vout, value: coin.value, script }
 
-  // Same poisoned-txid discipline as the T-refund: subdustd submits, so an arkd
+  // Same poisoned-txid discipline as the T-refund: arkswapd submits, so an arkd
   // ACK-without-registration burns that txid for good and only a different
   // output split re-mints one.
   const registered = async (): Promise<boolean> => {
@@ -738,7 +738,7 @@ export async function cancelAtomicSend(deps: AtomicSendDeps, swapId: string): Pr
   for (const outputs of freshTxidAttempts(ourAddr, coin.value, dust)) {
     const presigs = await presignCancel(shared, outputs, unroll, deps.wallet.identity)
     const res = await postJson<{ status: string; cancelTxid?: string; error?: string }>(
-      `${deps.subdustdUrl}/v2/subdust/atomic/send/cancel`,
+      `${deps.arkswapdUrl}/v1/swap/send/cancel`,
       {
         swapId,
         fundingOutpoint: `${txid}:${vout}`,
@@ -747,9 +747,9 @@ export async function cancelAtomicSend(deps: AtomicSendDeps, swapId: string): Pr
       },
     )
     if (res.status !== 'cancelled' || !res.cancelTxid) {
-      // subdustd declined (still paying / already claimed / not configured) — the
+      // arkswapd declined (still paying / already claimed / not configured) — the
       // T-refund is untouched, so surface and let the caller fall back.
-      throw new Error(`subdustd refused the cooperative cancel (${res.error || res.status})`)
+      throw new Error(`arkswapd refused the cooperative cancel (${res.error || res.status})`)
     }
     if (await registered()) {
       cancelTxid = res.cancelTxid
@@ -841,7 +841,7 @@ async function classifyUnfundedInit(
     )
     return 'unknown'
   }
-  // subdustd never got presigs in this window, so the vtxo can't have been
+  // arkswapd never got presigs in this window, so the vtxo can't have been
   // claimed: a spendable coin at the script is ours.
   repo.setFundingOutpoint(swap.id, `${spendable.txid}:${spendable.vout}`)
   repo.transition(swap.id, 'funded')
@@ -882,13 +882,13 @@ async function failIfUnfunded(
 export interface AtomicSendResumeResult {
   /** swaps whose full V came back through the refund leaf this pass */
   refunded: string[]
-  /** swaps whose full V came back EARLY through the cancel leaf (subdustd co-signed) */
+  /** swaps whose full V came back EARLY through the cancel leaf (arkswapd co-signed) */
   cancelled: string[]
   /** 'init' swaps terminalized because their funding tx never landed (nothing to reclaim) */
   unfunded: string[]
-  /** swaps reconciled to claimed via subdustd status (crash after subdustd's claim) */
+  /** swaps reconciled to claimed via arkswapd status (crash after arkswapd's claim) */
   claimed: string[]
-  /** swaps moved to refund_wait (subdustd reports the LN pay failed) */
+  /** swaps moved to refund_wait (arkswapd reports the LN pay failed) */
   refundWait: string[]
   /** non-terminal swaps with nothing to do yet (pre-T, or blocktime still lagging) */
   waiting: number
@@ -901,20 +901,20 @@ type SendStatus = { state: string; preimage?: string }
  * How long a send may sit in funded/ln_inflight before we stop believing the
  * counterparty's status row and just ask for the cancel.
  *
- * subdustd caps an LN payment attempt at 300s (LndClient.paymentTimeout), after
+ * arkswapd caps an LN payment attempt at 300s (LndClient.paymentTimeout), after
  * which LND itself marks it failed — so anything past 2× that is not a payment
- * in progress. What it usually is: subdustd's status row stuck at ln_inflight
+ * in progress. What it usually is: arkswapd's status row stuck at ln_inflight
  * because its own LND went unreachable mid-payment (or it restarted), leaving
  * our poll with nothing to act on. Asking anyway is safe because /send/cancel
- * does NOT trust that row — it re-checks subdustd's LND directly and refuses
+ * does NOT trust that row — it re-checks arkswapd's LND directly and refuses
  * while any HTLC could still settle (F21).
  */
 const LN_INFLIGHT_STUCK_MS = 600_000
 
-/** subdustd being unreachable is an expected input here, not an error. */
-async function sendStatusSafe(subdustdUrl: string, swapId: string): Promise<SendStatus | undefined> {
+/** arkswapd being unreachable is an expected input here, not an error. */
+async function sendStatusSafe(arkswapdUrl: string, swapId: string): Promise<SendStatus | undefined> {
   try {
-    const res = await fetch(`${subdustdUrl}/v2/subdust/atomic/send/status?swapId=${encodeURIComponent(swapId)}`)
+    const res = await fetch(`${arkswapdUrl}/v1/swap/send/status?swapId=${encodeURIComponent(swapId)}`)
     if (!res.ok) return undefined
     return (await res.json()) as SendStatus
   } catch {
@@ -926,17 +926,17 @@ async function sendStatusSafe(subdustdUrl: string, swapId: string): Promise<Send
  * One pass over non-terminal SEND swaps (boot + every reconcile tick),
  * following classifyResume (§3.4):
  *
- * - post-T → refund. One subdustd status check first when reachable: a crash
- *   between subdustd's claim and our bookkeeping leaves a row whose vtxo is
+ * - post-T → refund. One arkswapd status check first when reachable: a crash
+ *   between arkswapd's claim and our bookkeeping leaves a row whose vtxo is
  *   already spent — reconcile that to claimed instead of a doomed refund.
- *   subdustd unreachable → straight to refund (that IS the refund scenario).
- * - pre-T (funded/ln_inflight) → poll subdustd: claimed lands the terminal
+ *   arkswapd unreachable → straight to refund (that IS the refund scenario).
+ * - pre-T (funded/ln_inflight) → poll arkswapd: claimed lands the terminal
  *   bookkeeping (+ vault release), failed moves to refund_wait and is then
  *   unwound immediately via the cancel leaf (no wait to T).
  * - pre-T refund_wait → 'cancel'. This is also what retro-clears rows stranded
  *   by the pre-cancel builds: nothing about them needs migrating, the action
  *   simply exists now.
- * - RefundNotYetError (blocktime lag) counts as waiting, not failure. A subdustd
+ * - RefundNotYetError (blocktime lag) counts as waiting, not failure. A arkswapd
  *   that won't co-sign a cancel is likewise 'waiting', never a failure — the
  *   T-refund still owns that swap.
  *
@@ -945,7 +945,7 @@ async function sendStatusSafe(subdustdUrl: string, swapId: string): Promise<Send
  */
 export async function resumeAtomicSends(
   deps: AtomicSendDeps,
-  refund: (d: Omit<AtomicSendDeps, 'subdustdUrl'>, id: string) => Promise<AtomicRefundResult> = refundAtomicSend,
+  refund: (d: Omit<AtomicSendDeps, 'arkswapdUrl'>, id: string) => Promise<AtomicRefundResult> = refundAtomicSend,
   // injectable for unit tests; production binds it to the arkd indexer (F4).
   confirmSpent?: (txid: string, vout: number) => Promise<boolean>,
   cancel: (d: AtomicSendDeps, id: string) => Promise<AtomicCancelResult> = cancelAtomicSend,
@@ -965,7 +965,7 @@ export async function resumeAtomicSends(
     failed: [],
   }
 
-  // A cancel that subdustd declines (still paying, already claimed, endpoint
+  // A cancel that arkswapd declines (still paying, already claimed, endpoint
   // absent on an older build) is an expected outcome, not an error: the swap
   // keeps its T-refund and we just count it as still waiting.
   const tryCancel = async (swapId: string): Promise<boolean> => {
@@ -985,19 +985,19 @@ export async function resumeAtomicSends(
     }
   }
 
-  // Returns true when the swap was actually terminal-claimed, false when subdustd's
+  // Returns true when the swap was actually terminal-claimed, false when arkswapd's
   // claim couldn't be confirmed on-chain (caller decides what to do with a
   // false — post-T it must fall through to refund, F11).
   const markClaimed = async (swapId: string, preimage: string | undefined, fundingOutpoint: string | undefined): Promise<boolean> => {
     // Verify-before-bookkeep (F4): don't terminal-claim + release the vault on
-    // subdustd's word alone — confirm the shared vtxo is actually spent first. If
+    // arkswapd's word alone — confirm the shared vtxo is actually spent first. If
     // it isn't, persist the preimage and leave the swap recoverable (the refund
-    // executor reclaims V after T); a later pass reconciles if subdustd claims late.
+    // executor reclaims V after T); a later pass reconciles if arkswapd claims late.
     if (fundingOutpoint) {
       const [txid, vout] = fundingOutpoint.split(':')
       if (txid && vout !== undefined && !(await confirm(txid, Number(vout)))) {
         if (preimage) repo.setPreimage(swapId, preimage)
-        console.warn(`atomic send ${swapId}: subdustd status=claimed but the shared vtxo isn't spent — not releasing (F4)`)
+        console.warn(`atomic send ${swapId}: arkswapd status=claimed but the shared vtxo isn't spent — not releasing (F4)`)
         return false
       }
     }
@@ -1066,17 +1066,17 @@ export async function resumeAtomicSends(
           continue
         }
       }
-      // subdustd back with a preimage that opens the hash: the LN payment went
+      // arkswapd back with a preimage that opens the hash: the LN payment went
       // through, so the send is done whichever side's leaf takes the funding
-      // (subdustd's claim leaf matures first). Releasing the vault row ends the
+      // (arkswapd's claim leaf matures first). Releasing the vault row ends the
       // engine's sweep retries.
-      const st = await sendStatusSafe(deps.subdustdUrl, swap.id)
+      const st = await sendStatusSafe(deps.arkswapdUrl, swap.id)
       if (st?.state === 'claimed' && st.preimage && hex.encode(sha256(hex.decode(st.preimage))) === swap.paymentHash) {
         repo.setPreimage(swap.id, st.preimage)
         if (swap.state === 'funded') repo.transition(swap.id, 'ln_inflight')
         if (canTransition(SwapDirection.Send, repo.get(swap.id)!.state, 'claimed')) repo.transition(swap.id, 'claimed')
         releaseVaultRow(deps.db, ftxid!, Number(fvout))
-        console.log(`atomic send ${swap.id}: paid (subdustd holds the preimage) while we were exiting — booked as claimed`)
+        console.log(`atomic send ${swap.id}: paid (arkswapd holds the preimage) while we were exiting — booked as claimed`)
         result.claimed.push(swap.id)
         continue
       }
@@ -1102,23 +1102,23 @@ export async function resumeAtomicSends(
     })
     try {
       if (action === 'refund') {
-        const st = await sendStatusSafe(deps.subdustdUrl, swap.id)
+        const st = await sendStatusSafe(deps.arkswapdUrl, swap.id)
         if (st?.state === 'claimed' && swap.state !== 'refund_wait') {
-          // crash landed between subdustd's claim and our bookkeeping — reconcile
+          // crash landed between arkswapd's claim and our bookkeeping — reconcile
           // to claimed only if the spend is actually on-chain (F4). If it isn't
-          // (subdustd lying / ACK-but-no-register), DON'T continue: fall through to
+          // (arkswapd lying / ACK-but-no-register), DON'T continue: fall through to
           // refund — our V is still in the shared vtxo and T has passed (F11).
           // refund fails loudly if the vtxo turns out spent, so no double-spend.
           if (await markClaimed(swap.id, st.preimage, swap.fundingOutpoint)) continue
         }
-        // (a refund_wait row subdustd claims to have claimed would mean subdustd paid
+        // (a refund_wait row arkswapd claims to have claimed would mean arkswapd paid
         // after reporting failure — a §3.5 discipline violation; the refund
         // below then fails loudly on the spent vtxo instead of us guessing)
         const r = await refund(deps, swap.id)
         console.log(`atomic send ${swap.id}: refunded ${r.amount} sats after T (arkTx ${r.txid.slice(0, 12)}…)`)
         result.refunded.push(swap.id)
       } else if (action === 'poll') {
-        const st = await sendStatusSafe(deps.subdustdUrl, swap.id)
+        const st = await sendStatusSafe(deps.arkswapdUrl, swap.id)
         if (st?.state === 'claimed') {
           // pre-T: if the spend isn't confirmed yet, keep it recoverable and
           // count it as still waiting (the next tick re-checks / T-refund covers).
@@ -1133,19 +1133,19 @@ export async function resumeAtomicSends(
             )
           }
           result.refundWait.push(swap.id)
-          // Don't wait for the next tick to classify it as 'cancel' — subdustd has
+          // Don't wait for the next tick to classify it as 'cancel' — arkswapd has
           // just told us the pay is terminally failed, so unwind in this pass.
           await tryCancel(swap.id)
         } else if (Date.now() - swap.updatedAt > LN_INFLIGHT_STUCK_MS) {
-          // subdustd's status is neither success nor failure and the row has
+          // arkswapd's status is neither success nor failure and the row has
           // outlived any payment it could still be making — its LND went away
           // mid-flight, so the row it would have written never got written.
-          // Ask for the cancel regardless: /send/cancel gates on subdustd's LND,
+          // Ask for the cancel regardless: /send/cancel gates on arkswapd's LND,
           // not on the status we just failed to get a verdict from, so a
           // genuinely live payment is still refused. Without this the swap sat
           // until T even though the funding was recoverable the whole time.
           console.warn(
-            `atomic send ${swap.id}: subdustd status stuck at '${st?.state ?? 'unreachable'}' for ` +
+            `atomic send ${swap.id}: arkswapd status stuck at '${st?.state ?? 'unreachable'}' for ` +
               `${Math.round((Date.now() - swap.updatedAt) / 60_000)} min — asking for the cancel anyway`,
           )
           await tryCancel(swap.id)
@@ -1171,7 +1171,7 @@ export async function resumeAtomicSends(
 }
 
 /**
- * S4: past T the refund keeps failing (subdustd gone, the arkd signer refusing
+ * S4: past T the refund keeps failing (arkswapd gone, the arkd signer refusing
  * it). The funding is still ours through the lone CSV leaf — but only on
  * chain, and only if the unroll lands before the batch can be swept. At the
  * last moment that still holds, hand it to the exit engine. Without arkd's

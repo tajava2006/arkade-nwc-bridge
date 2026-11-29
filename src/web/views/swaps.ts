@@ -4,7 +4,7 @@ import { copyable, localTime } from './ui'
 import type { AtomicSwapRow } from '../../atomic'
 import { isTerminal } from '../../atomic'
 
-// Swap monitor: every Lightning swap is an atomic swap on subdustd, both
+// Swap monitor: every Lightning swap is an atomic swap on arkswapd, both
 // directions, any amount (ATOMIC_SUBDUST_PLAN.md #13, D11). Swaps are
 // initiated over NWC/CLINK or /send, not here — this page is for watching
 // in-flight ones and pulling the manual refund lever on a send whose T has
@@ -39,14 +39,14 @@ function refundReadyAt(s: AtomicSwapRow): number {
 
 /**
  * The refund-T cell = countdown to when the refund can actually land (T + the
- * blocktime lag). RECEIVE rows store 0 (T is subdustd's) → "— (subdustd)", never a
+ * blocktime lag). RECEIVE rows store 0 (T is arkswapd's) → "— (arkswapd)", never a
  * garbage countdown. Terminal rows (claimed/refunded/failed) → "—": the
  * refund clock is moot once the swap resolved, and a stale "Nd ago" on a
  * claimed row reads like something still needs doing.
  */
 function refundTCell(s: AtomicSwapRow, nowSec: number): RawHtml {
   if (s.direction !== 'send' || s.refundLocktime <= 0) {
-    return html`<span class="muted" title="receive 환불은 subdustd 관리 — bridge측 T 없음">— (subdustd)</span>`
+    return html`<span class="muted" title="receive 환불은 arkswapd 관리 — bridge측 T 없음">— (arkswapd)</span>`
   }
   if (isTerminal(s.direction, s.state)) {
     return html`<span class="muted" title="종결된 스왑 — 환불 시계 해당 없음">—</span>`
@@ -109,7 +109,7 @@ export function swapsView(args: {
         ${refundable(s, nowSec)
           ? html`<form method="post" action="/swaps/refund" style="max-width:none">
               <input type="hidden" name="swapId" value="${s.id}" />
-              <button class="danger" title="Reclaim the full funding through the refund leaf (T has passed — subdustd not needed)">Refund</button>
+              <button class="danger" title="Reclaim the full funding through the refund leaf (T has passed — arkswapd not needed)">Refund</button>
             </form>`
           : html``}
       </td>
@@ -132,12 +132,12 @@ export function swapsView(args: {
       ? html`<p style="color: ${args.notice.ok ? '#080' : '#c00'}">${args.notice.text}</p>`
       : html``}
 
-    <h2>Atomic swaps <span class="muted">(subdustd, custom, beta)</span></h2>
+    <h2>Atomic swaps <span class="muted">(arkswapd, custom, beta)</span></h2>
     <p class="muted">
       Every Lightning payment, both ways and any amount, rides a shared 4-leaf vtxo — a custom, beta
-      protocol built for this bridge, served by the operator's subdustd. In-flight <em>send</em>
+      protocol built for this bridge, served by the operator's arkswapd. In-flight <em>send</em>
       funding is mirrored into the exit vault (visible on the Exit tab) until the swap resolves; if
-      subdustd never pays, the full funding is reclaimable here once T passes.
+      arkswapd never pays, the full funding is reclaimable here once T passes.
     </p>
     <h3>In flight (${inflight.length})</h3>
     ${table(inflight, 'No swaps in flight.')}

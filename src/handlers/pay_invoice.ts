@@ -106,7 +106,7 @@ export async function handlePayInvoice(
   })
 
   // sendLightning is the shared LN-send path (src/ln_send.ts): the atomic send
-  // against subdustd, any amount. Can take minutes — bounded by the payment's
+  // against arkswapd, any amount. Can take minutes — bounded by the payment's
   // own timeout, not by our code.
   let result
   try {

@@ -18,7 +18,7 @@ rm -rf "${RUNTIME_DIR}"
 
 # `ark` is all the exit feature needs. The bridge boots Ark-only without a
 # data/config.json `lightning` block, so no swap services are started here
-# (Lightning drills run on test-script/regtest-solver.sh in the operator
+# (Lightning drills run on test-script/regtest-swap.sh in the operator
 # workspace).
 echo "▶ starting arkade-regtest (ark profile, ${EXIT_DRILL_MODE} mode)…"
 echo "  regtest dir: ${REGTEST_DIR}"

@@ -18,14 +18,14 @@ describe('parseLightningConfig', () => {
   })
 
   test('a valid block parses, trailing slashes trimmed', () => {
-    expect(parseLightningConfig({ subdustdUrl: 'http://subdustd:9010/' })).toEqual({ subdustdUrl: 'http://subdustd:9010' })
+    expect(parseLightningConfig({ arkswapdUrl: 'http://arkswapd:9010/' })).toEqual({ arkswapdUrl: 'http://arkswapd:9010' })
   })
 
   test('typos and a missing URL refuse, all reported at once', () => {
-    const msg = problems({ subdustdURL: 'http://x' })
-    expect(msg).toContain('lightning.subdustdURL: unknown key')
-    expect(msg).toContain('lightning.subdustdUrl: required')
-    expect(problems({ subdustdUrl: 'subdustd:9010' })).toContain('lightning.subdustdUrl: required http(s) URL')
+    const msg = problems({ arkswapdURL: 'http://x' })
+    expect(msg).toContain('lightning.arkswapdURL: unknown key')
+    expect(msg).toContain('lightning.arkswapdUrl: required')
+    expect(problems({ arkswapdUrl: 'arkswapd:9010' })).toContain('lightning.arkswapdUrl: required http(s) URL')
     expect(problems('http://x')).toContain('expected an object')
   })
 
@@ -33,10 +33,10 @@ describe('parseLightningConfig', () => {
     const msg = problems({
       solverUrl: 'http://intent-solver:8787',
       solverCardPath: 'card.json',
-      subdustdUrl: 'http://subdustd:9010',
+      arkswapdUrl: 'http://arkswapd:9010',
       emulatorPubkey: '02' + 'c7'.repeat(32),
     })
     for (const k of ['solverUrl', 'solverCardPath', 'emulatorPubkey']) expect(msg).toContain(`lightning.${k}: no longer used`)
-    expect(msg).not.toContain('subdustdUrl')
+    expect(msg).not.toContain('arkswapdUrl')
   })
 })

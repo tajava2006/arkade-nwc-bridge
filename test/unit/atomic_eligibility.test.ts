@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { VirtualCoin } from '@arkade-os/sdk'
-import { isEligibleFundingInput, selectFundingInputs } from '../../src/atomic/eligibility'
+import { isEligibleFundingInput, selectFundingInputs } from 'arkswap-core'
 
 const T = 1893456000n // refund deadline (secs)
 const MARGIN = 3600
