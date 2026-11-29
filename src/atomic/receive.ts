@@ -32,19 +32,19 @@ import { postJson, getJson } from './http'
 import { captureVtxo, expirySec, vtxoStatus } from '../exit/proof_sync'
 import { gcOrphanProofs, removeVtxo } from '../exit/vault'
 import { findExitOp, shouldRetrySwapExit } from '../exit/ops'
-import { confirmSpent, hrp, timelockType, toXOnly } from './ark_util'
+import { confirmSpent, hrp, timelockType, toXOnly } from 'arkswap-core'
 import type { NotifyFn } from '../nostr/notifier'
 
 // Bridge side of the atomic sub-dust RECEIVE (LN→ARK). The bridge is the CLAIMER
-// (C): it generates the preimage, gets a HOLD invoice from subdustd, and once subdustd
+// (C): it generates the preimage, gets a HOLD invoice from arkswapd, and once arkswapd
 // funds a shared vtxo + pre-signs, the bridge verifies, claims its amount `a`
-// (revealing the preimage), and tells subdustd to settle. Because the bridge owns
-// the preimage, the NIP-57 9735 receipt uses it directly — no polling subdustd.
+// (revealing the preimage), and tells arkswapd to settle. Because the bridge owns
+// the preimage, the NIP-57 9735 receipt uses it directly — no polling arkswapd.
 //
-// Unlike the passive plain path (subdustd did everything, the bridge reconciled),
+// Unlike the passive plain path (arkswapd did everything, the bridge reconciled),
 // this is an ACTIVE flow the bridge drives: init → poll status → claim → settle.
 // It runs on a boot + periodic pass (driveAtomicReceives) so a restart resumes
-// any swap that subdustd funded while we were down.
+// any swap that arkswapd funded while we were down.
 
 /**
  * The largest receive we accept on the 4-leaf script, where we (the claimer)
@@ -60,8 +60,8 @@ export interface AtomicReceiveDeps {
   /** ASP (arkd) REST base. */
   arkServerUrl: string
   db: Database
-  /** subdustd's API base (no /v2 suffix). */
-  subdustdUrl: string
+  /** arkswapd's API base (no /v2 suffix). */
+  arkswapdUrl: string
   /** Operator DM sink — fire-and-forget, never awaited on the swap path. */
   notify?: NotifyFn
   /**
@@ -104,8 +104,8 @@ export interface AtomicReceiveInvoice {
  * Walk a receive swap forward through its legal transition chain to a terminal
  * state, doing only the steps that are legal from the current state (so it's a
  * safe no-op when the swap is already there or past it). Used to converge the
- * local row when subdustd reached a terminal state while we were down (F12) — e.g.
- * subdustd's preimage harvester settled the hold invoice before our drive ran, so
+ * local row when arkswapd reached a terminal state while we were down (F12) — e.g.
+ * arkswapd's preimage harvester settled the hold invoice before our drive ran, so
  * our `/receive/status` poll never sees 'funded' again and the row would poll
  * forever otherwise.
  */
@@ -138,7 +138,7 @@ export async function issueAtomicReceive(
   const userXOnly = toXOnly(await deps.identity.xOnlyPublicKey())
 
   const init = await postJson<{ swapId: string; invoice: string; script?: 'vhtlc' | 'atomic4' }>(
-    `${deps.subdustdUrl}/v2/subdust/atomic/receive/init`,
+    `${deps.arkswapdUrl}/v1/swap/receive/init`,
     {
       amount: amountSats,
       paymentHash: hex.encode(H),
@@ -150,7 +150,7 @@ export async function issueAtomicReceive(
   // F32: an invoice we would never claim is not handed out.
   if (amountSats >= FOUR_LEAF_RECEIVE_LIMIT_SATS && init.script !== 'vhtlc') {
     throw new Error(
-      `subdustd offered a ${init.script ?? '4-leaf'} receive for ${amountSats} sats — at ${FOUR_LEAF_RECEIVE_LIMIT_SATS}+ only a VHTLC protects it; refusing`,
+      `arkswapd offered a ${init.script ?? '4-leaf'} receive for ${amountSats} sats — at ${FOUR_LEAF_RECEIVE_LIMIT_SATS}+ only a VHTLC protects it; refusing`,
     )
   }
 
@@ -162,7 +162,7 @@ export async function issueAtomicReceive(
     paymentHash: hex.encode(H),
     state: 'invoice_issued',
     amount: amountSats,
-    // T is subdustd's; we don't need it until we rebuild the script at claim time,
+    // T is arkswapd's; we don't need it until we rebuild the script at claim time,
     // where /receive/status reports it. Store 0 as a placeholder.
     refundLocktime: 0,
     invoice: init.invoice,
@@ -176,15 +176,15 @@ interface ReceiveStatus {
   state: string
   fundingOutpoint?: string
   presigs?: AtomicPresig
-  /** Wire name kept from the Boltz fork contract (D3): subdustd's key. */
+  /** Wire name kept from the Boltz fork contract (D3): arkswapd's key. */
   boltzPubkey?: string
   refundLocktime?: number
   exitDelay?: string
   /**
-   * BIP68 delay of subdustd's OWN wallet script (its change output in the
+   * BIP68 delay of arkswapd's OWN wallet script (its change output in the
    * presigned claim). Differs from the arkd info delay when boltz shares the
    * fulmine wallet key (fulmine pins its delay at wallet init — mainnet
-   * hardcode 605184). Absent on older subdustd → fall back to the info delay.
+   * hardcode 605184). Absent on older arkswapd → fall back to the info delay.
    */
   boltzScriptDelay?: string
   /** 'vhtlc' (a ≥ dust): claim through the VHTLC claim leaf, no presig. Absent = 4-leaf. */
@@ -193,9 +193,9 @@ interface ReceiveStatus {
 }
 
 /**
- * Drive one receive swap toward completion: if subdustd has funded + pre-signed,
- * verify, claim (revealing the preimage), and tell subdustd to settle. Idempotent
- * and restart-safe — safe to call repeatedly; it acts only when subdustd is funded
+ * Drive one receive swap toward completion: if arkswapd has funded + pre-signed,
+ * verify, claim (revealing the preimage), and tell arkswapd to settle. Idempotent
+ * and restart-safe — safe to call repeatedly; it acts only when arkswapd is funded
  * and the swap isn't already claimed/settled. Returns true once settled.
  */
 export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string): Promise<boolean> {
@@ -204,12 +204,12 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   if (!swap || swap.direction !== SwapDirection.Receive || swap.preimage === undefined) return false
   if (isTerminal(SwapDirection.Receive, swap.state)) return swap.state === 'settled'
 
-  const status = await getJson<ReceiveStatus>(`${deps.subdustdUrl}/v2/subdust/atomic/receive/status?swapId=${swapId}`)
+  const status = await getJson<ReceiveStatus>(`${deps.arkswapdUrl}/v1/swap/receive/status?swapId=${swapId}`)
 
-  // subdustd reached a terminal state while we were down — converge locally so we
+  // arkswapd reached a terminal state while we were down — converge locally so we
   // stop polling forever (F12). 'settled': our claim's preimage was collected
-  // (our /receive/settle, or subdustd's harvester racing ahead of this drive) — a
-  // successful receive, so return true to fire the receipt. 'refunded': subdustd
+  // (our /receive/settle, or arkswapd's harvester racing ahead of this drive) — a
+  // successful receive, so return true to fire the receipt. 'refunded': arkswapd
   // gave the payer back (unclaimed past T); nothing to claim, terminalize quietly.
   if (status.state === 'settled') {
     advanceReceive(repo, swapId, 'settled')
@@ -231,7 +231,7 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
     status.boltzPubkey === undefined ||
     status.refundLocktime === undefined
   ) {
-    return false // subdustd hasn't funded yet
+    return false // arkswapd hasn't funded yet
   }
 
   const ark = new RestArkProvider(deps.arkServerUrl)
@@ -248,7 +248,7 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   // F32 again at claim time: never show our preimage on a 4-leaf at or above
   // dust (a receive issued before this rule, or a server that changed its mind).
   if (!isVhtlc && a >= FOUR_LEAF_RECEIVE_LIMIT_SATS) {
-    console.warn(`atomic receive ${swapId}: funded as a 4-leaf for ${a} sats — not claiming (F32); subdustd refunds the payer at T`)
+    console.warn(`atomic receive ${swapId}: funded as a 4-leaf for ${a} sats — not claiming (F32); arkswapd refunds the payer at T`)
     return false
   }
   const script = isVhtlc
@@ -279,7 +279,7 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
   if (isVhtlc && swap.state === 'funded') {
     const op = findExitOp(deps.db, txid, Number(voutStr))
     if (op) {
-      // swept = our claim is on chain; subdustd harvests the preimage from it and
+      // swept = our claim is on chain; arkswapd harvests the preimage from it and
       // settles, and the 'settled' status above converges this row.
       if (op.state === 'swept' && canTransition(SwapDirection.Receive, swap.state, 'claimed')) repo.transition(swapId, 'claimed')
       if (deps.startExit && shouldRetrySwapExit(op, Math.floor(Date.now() / 1000))) {
@@ -332,9 +332,9 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
       return false
     }
   }
-  // subdustd's change output rides on subdustd's OWN wallet-script delay, not the
+  // arkswapd's change output rides on arkswapd's OWN wallet-script delay, not the
   // info delay — a wrong guess shifts the reconstructed claim txid off the
-  // presig. Only subdustd's money depends on this value; our output stays pinned
+  // presig. Only arkswapd's money depends on this value; our output stays pinned
   // to our own derivation below.
   const peerD = status.boltzScriptDelay !== undefined ? BigInt(status.boltzScriptDelay) : d
   const peerAddr = new DefaultVtxo.Script({ pubKey: peerXOnly, serverPubKey: server, csvTimelock: { type: timelockType(peerD), value: peerD } }).address(netHrp, server)
@@ -383,7 +383,7 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
       return false
     }
     if (isVhtlc) {
-      // The whole VHTLC is ours: subdustd funded exactly a (its change left in the funding tx).
+      // The whole VHTLC is ours: arkswapd funded exactly a (its change left in the funding tx).
       await claimAlone(shared, [{ script: bridgeAddr.pkScript, amount: BigInt(v.value) }], unroll, deps.identity, preimage, ark)
     } else {
       await finishClaim(shared, split.outputs, unroll, status.presigs!, deps.identity, preimage, ark)
@@ -391,18 +391,18 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
     repo.transition(swapId, 'claimed')
   }
 
-  // Verify-before-reveal (F18, symmetry with the send-side F4): only tell subdustd
+  // Verify-before-reveal (F18, symmetry with the send-side F4): only tell arkswapd
   // to settle once our claim is actually on-chain. If finishClaim ACKed but
-  // didn't register, the preimage isn't public yet — revealing it would let subdustd
+  // didn't register, the preimage isn't public yet — revealing it would let arkswapd
   // collect the LN payment while we hold nothing. Not confirmed → leave for the
-  // next pass (once the claim really lands, subdustd's own harvester is the backstop).
+  // next pass (once the claim really lands, arkswapd's own harvester is the backstop).
   if (!(await confirmSpent(indexer, txid, Number(voutStr)))) {
     console.warn(`atomic receive ${swapId}: claim not confirmed on-chain yet — deferring settle`)
     return false
   }
 
-  // Reveal the preimage to subdustd so it settles the hold invoice.
-  await postJson(`${deps.subdustdUrl}/v2/subdust/atomic/receive/settle`, { swapId, preimage: swap.preimage })
+  // Reveal the preimage to arkswapd so it settles the hold invoice.
+  await postJson(`${deps.arkswapdUrl}/v1/swap/receive/settle`, { swapId, preimage: swap.preimage })
   repo.transition(swapId, 'settled')
   notifyReceiveSettled(deps, swap)
   if (isVhtlc) {
@@ -419,7 +419,7 @@ export async function driveAtomicReceive(deps: AtomicReceiveDeps, swapId: string
 
 /**
  * Boot + periodic pass: drive every non-terminal atomic receive swap. Best-
- * effort — one swap failing (subdustd not funded yet, transient) is left for the
+ * effort — one swap failing (arkswapd not funded yet, transient) is left for the
  * next pass. Returns the swapIds that settled this pass (for receipt publish).
  */
 export async function driveAtomicReceives(deps: AtomicReceiveDeps): Promise<string[]> {

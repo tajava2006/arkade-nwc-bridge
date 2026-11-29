@@ -70,14 +70,14 @@ describe('swapsView', () => {
     expect(html).not.toContain('/swaps/refund')
   })
 
-  test('receive rows show "— (subdustd)" for refund T, never a garbage countdown', () => {
-    // receive swaps store refundLocktime=0 (T is subdustd's); it must not render
+  test('receive rows show "— (arkswapd)" for refund T, never a garbage countdown', () => {
+    // receive swaps store refundLocktime=0 (T is arkswapd's); it must not render
     // as a "…h ago" countdown.
     const html = swapsView({
       swaps: [swap({ direction: SwapDirection.Receive, state: 'settled', refundLocktime: 0 })],
       nowSec: 1752603600,
     }).value
-    expect(html).toContain('— (subdustd)')
+    expect(html).toContain('— (arkswapd)')
     expect(html).not.toContain('ago')
   })
 

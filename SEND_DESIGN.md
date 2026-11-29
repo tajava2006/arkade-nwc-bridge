@@ -1,9 +1,9 @@
 # SEND_DESIGN.md — bridge-native send
 
 > **2026-11 — Lightning moved off Boltz.** Every Lightning send, any amount,
-> is now the atomic send against the operator's `subdustd` (`src/ln_send.ts`,
+> is now the atomic send against the operator's `arkswapd` (`src/ln_send.ts`,
 > D11; an intent solver carried dust+ sends briefly before that). The fee is
-> subdustd's fixed share (`src/atomic/fees.ts`, read from `/send/fees` for the
+> arkswapd's fixed share (`packages/arkswap-core/src/fees.ts`, read from `/send/fees` for the
 > preview), and the funding is whole coins worth exactly invoice + fee (no
 > change) or at least invoice + fee + dust (the excess back as one coin) — a
 > total in between would strand sub-dust change and is refused. So an LN send
@@ -221,18 +221,18 @@ as offchain-unspendable on the bridge too.**
 
 ## 6b. LN send of dust+: the VHTLC and its on-chain end (F32, 2026-11)
 
-A Lightning send of dust or more funds the SDK VHTLC (`src/atomic/vhtlc.ts`,
-operator workspace `F32_VHTLC_PLAN.md`): the bridge is its sender, subdustd its
-receiver. Before funding, `checkSendOffer` holds subdustd's offer to the timing
+A Lightning send of dust or more funds the SDK VHTLC (`packages/arkswap-core/src/vhtlc.ts`,
+operator workspace `F32_VHTLC_PLAN.md`): the bridge is its sender, arkswapd its
+receiver. Before funding, `checkSendOffer` holds arkswapd's offer to the timing
 inequalities (S1–S3: its claim leaf matures before our lone refund, T leaves an
 unroll's room), and funding only takes coins that outlive T by an unroll and its
 confirmation (`sendFundingMinLifeSecs`) — the shallowest first, no depth cap. No presig:
-subdustd claims with the preimage.
+arkswapd claims with the preimage.
 
-Recovery, in order: subdustd's cooperative cancel (seconds); after T, the
+Recovery, in order: arkswapd's cooperative cancel (seconds); after T, the
 refund leaf (us + arkd); and if arkd refuses that too (S4), the exit engine
 unrolls before the batch can be swept and the funding comes back through our
-lone leaf after d_s (EXIT_DESIGN §5b). If subdustd turns up mid-exit with a
+lone leaf after d_s (EXIT_DESIGN §5b). If arkswapd turns up mid-exit with a
 preimage that opens the hash, the payment went through — booked claimed.
 
 ## 7. Send-screen VTXO breakdown + balance (rail-aware)
@@ -276,7 +276,7 @@ button: one wholesale round instead of several partial renewals. The 4.75d
 window is pinned by its neighbors: = arkd's expiry gap (larger just spams
 deferred intents) and > the dust+ send gate at its ceiling — a VHTLC funding
 must outlive T by an unroll and its confirmation (`sendFundingMinLifeSecs`):
-4.40d at subdustd's 90h cap, 4.65d at the 96h the bridge would accept — so no
+4.40d at arkswapd's 90h cap, 4.65d at the 96h the bridge would accept — so no
 send, however long its LN route, meets a stretch where no VTXO may fund it
 (a unit test holds the knob above it). It was 3d against a 72h ceiling until
 2026-10, when invoices behind an LSP hop (rizful.com: 435 blocks vs a 431
@@ -318,7 +318,7 @@ multi-batch folds).
 
 ## 8b. Coin policy (2026-08-22) — one wear pocket, and never merge offchain
 
-> Code: `src/coin_select.ts` (pure policy), `src/exit/cost_oracle.ts` (pricing),
+> Code: `packages/arkswap-core/src/coin_select.ts` (pure policy), `src/exit/cost_oracle.ts` (pricing),
 > `src/wallet_spend.ts` (the funnel + the split). Tests:
 > `test/unit/coin_select.test.ts`, `wallet_spend.test.ts`, `exit_cost_oracle.test.ts`.
 

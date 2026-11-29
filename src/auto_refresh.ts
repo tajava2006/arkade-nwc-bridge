@@ -14,7 +14,7 @@ import { canSpendOffchain, isSubdust, isVtxoExpiringSoon, type ExtendedVirtualCo
 //    than this is deferred, so a larger window would just spam rejected intents;
 //  - the dust+ send gate. A VHTLC funding VTXO must outlive the swap's T by an
 //    unroll + its confirmation (+ MTP lag) — sendFundingMinLifeSecs: 4.40d at
-//    subdustd's 90h cap, 4.65d at the 96h we'd accept. Refreshing at 4.75d
+//    arkswapd's 90h cap, 4.65d at the 96h we'd accept. Refreshing at 4.75d
 //    keeps every VTXO above that with hours to spare (the 10-min poll and the
 //    round itself eat a little of it), so no invoice — however long its route —
 //    can land in a window where nothing may fund it (tested below the knob).

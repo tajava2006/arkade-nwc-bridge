@@ -35,20 +35,20 @@ import { resumeAtomicSends } from '../../src/atomic/send'
 import { openDatabase } from '../../src/db'
 import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { LnSendUnresolved, sendLightning } from '../../src/ln_send'
-import { ArkSigner, hrpOf } from '../../subdustd/ark/signer'
+import { ArkSigner, hrpOf } from '../../packages/arkswapd/ark/signer'
 
-// The atomic sub-dust drills (SM-51), moved off the Boltz fork onto subdustd —
+// The atomic sub-dust drills (SM-51), moved off the Boltz fork onto arkswapd —
 // the harness container, so "restart the swap server" is a real process
 // restart. These four drive the BRIDGE client (src/atomic) against it; the
 // three purely server-side drills (init F17/F10, harvest F1, refund F2/F16)
-// live in subdustd_receive / subdustd_scan / subdustd_send, which exercise the
+// live in arkswapd_receive / arkswapd_scan / arkswapd_send, which exercise the
 // same scenarios against the same code. Mapping of all 41 original checks:
 // SOLVER_MIGRATION_PLAN.md SM-51.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/drill_atomic.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/drill_atomic.test.ts
 
-const ARKD = process.env.SUBDUSTD_ARKD_URL
-const SUBDUSTD = process.env.SUBDUSTD_URL
+const ARKD = process.env.ARKSWAPD_ARKD_URL
+const ARKSWAPD = process.env.ARKSWAPD_URL
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 
 const sh = (container: string, ...args: string[]) =>
@@ -75,13 +75,13 @@ const waitFor = async <T>(what: string, fn: () => Promise<T | undefined> | T | u
   }
   throw new Error(`timeout waiting for ${what}`)
 }
-const healthy = async () => (await fetch(`${SUBDUSTD}/healthz`).then((r) => r.ok).catch(() => false)) || undefined
+const healthy = async () => (await fetch(`${ARKSWAPD}/healthz`).then((r) => r.ok).catch(() => false)) || undefined
 const payers: ChildProcess[] = []
 const peerPays = (bolt11: string) =>
   payers.push(spawn('docker', ['exec', 'lnd-peer', 'lncli', '--network=regtest', 'payinvoice', '--force', bolt11], { stdio: 'ignore' }))
-const getJson = async (path: string) => (await (await fetch(`${SUBDUSTD}${path}`)).json()) as any
+const getJson = async (path: string) => (await (await fetch(`${ARKSWAPD}${path}`)).json()) as any
 const postJson = async (path: string, body: unknown) => {
-  const res = await fetch(`${SUBDUSTD}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await fetch(`${ARKSWAPD}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   return { status: res.status, body: (await res.json().catch(() => ({}))) as any }
 }
 const arkFund = (address: string, amount: number) => {
@@ -90,20 +90,20 @@ const arkFund = (address: string, amount: number) => {
   sh('arkd', 'ark', 'send', '--to', address, '--amount', String(amount), '--password', 'secret')
 }
 
-describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) on regtest', () => {
+describe.skipIf(!ARKD || !ARKSWAPD)('atomic drills (bridge client × arkswapd) on regtest', () => {
   let db: Database
   const tl = (d: bigint) => ({ type: d >= 512n ? ('seconds' as const) : ('blocks' as const), value: d })
 
   beforeAll(async () => {
     db = openDatabase(join(mkdtempSync(join(tmpdir(), 'drill-atomic-')), 'bridge.sqlite'))
-    await waitFor('subdustd up', healthy, 60_000)
+    await waitFor('arkswapd up', healthy, 60_000)
   }, 120_000)
 
   afterAll(() => {
     for (const p of payers) p.kill()
   })
 
-  // converge (F12): the bridge claims but "crashes" before settle; subdustd's
+  // converge (F12): the bridge claims but "crashes" before settle; arkswapd's
   // scan harvests the preimage and settles (F1). The bridge comes back with a
   // row behind ('funded') and a server already 'settled': the real
   // driveAtomicReceive must converge to settled and report it (the receipt
@@ -112,12 +112,12 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     const ark = new RestArkProvider(ARKD!)
     const info = await ark.getInfo()
     const bridge = SingleKey.fromPrivateKey(randomBytes(32))
-    const deps = { identity: bridge, arkServerUrl: ARKD!, db, subdustdUrl: SUBDUSTD! }
+    const deps = { identity: bridge, arkServerUrl: ARKD!, db, arkswapdUrl: ARKSWAPD! }
     const r = await issueAtomicReceive(deps, 21)
     expect(r.invoice.startsWith('ln')).toBe(true) // 1: init ok
     peerPays(r.invoice)
     const st = await waitFor('funded + presigned', async () => {
-      const s = await getJson(`/v2/subdust/atomic/receive/status?swapId=${r.swapId}`)
+      const s = await getJson(`/v1/swap/receive/status?swapId=${r.swapId}`)
       return s.state === 'funded' && s.presigs ? s : undefined
     })
     expect(st.state).toBe('funded') // 2: funded + presigned
@@ -149,8 +149,8 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     })
     await finishClaim(shared, split.outputs, serverUnrollScript(info.checkpointTapscript), st.presigs, bridge, hex.decode(new SqliteAtomicSwapRepository(db).get(r.swapId)!.preimage!), ark)
 
-    await waitFor('subdustd to harvest and settle', async () => {
-      const s = await getJson(`/v2/subdust/atomic/receive/status?swapId=${r.swapId}`)
+    await waitFor('arkswapd to harvest and settle', async () => {
+      const s = await getJson(`/v1/swap/receive/status?swapId=${r.swapId}`)
       return s.state === 'settled' || undefined
     }, 150_000)
     expect(lnd('lookupinvoice', r.paymentHash).state).toBe('SETTLED') // 3+4: settled, hold invoice SETTLED
@@ -163,24 +163,24 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     expect(repo.get(r.swapId)?.state).toBe('settled') // 6: converged
   }, 300_000)
 
-  // invoice (F14), as a real restart: subdustd is down when the payer pays.
-  // The held HTLC waits in LND; the restarted subdustd's boot pass funds it and
+  // invoice (F14), as a real restart: arkswapd is down when the payer pays.
+  // The held HTLC waits in LND; the restarted arkswapd's boot pass funds it and
   // the bridge's reconcile carries the receive to settled.
-  test('invoice (F14): the payer pays while subdustd is down; after the restart the bridge receive settles', async () => {
+  test('invoice (F14): the payer pays while arkswapd is down; after the restart the bridge receive settles', async () => {
     const bridge = SingleKey.fromPrivateKey(randomBytes(32))
     const wallet = { identity: bridge } as never
-    const r = await issueAtomicReceive({ identity: bridge, arkServerUrl: ARKD!, db, subdustdUrl: SUBDUSTD! }, 21)
+    const r = await issueAtomicReceive({ identity: bridge, arkServerUrl: ARKD!, db, arkswapdUrl: ARKSWAPD! }, 21)
     expect(r.swapId).toBeTruthy() // 1: init ok
-    execFileSync('docker', ['stop', 'subdustd'])
+    execFileSync('docker', ['stop', 'arkswapd'])
     try {
       peerPays(r.invoice)
       await waitFor('the payer HTLC held at LND', () => (lnd('lookupinvoice', r.paymentHash).state === 'ACCEPTED' ? true : undefined), 60_000)
     } finally {
-      execFileSync('docker', ['start', 'subdustd'])
+      execFileSync('docker', ['start', 'arkswapd'])
     }
-    expect(await waitFor('subdustd back', healthy, 60_000)).toBe(true) // 2: back up
+    expect(await waitFor('arkswapd back', healthy, 60_000)).toBe(true) // 2: back up
     await waitFor('the receive to settle through the bridge reconcile', async () => {
-      await reconcileAtomicReceives({ wallet, subdustdUrl: SUBDUSTD!, arkServerUrl: ARKD!, db })
+      await reconcileAtomicReceives({ wallet, arkswapdUrl: ARKSWAPD!, arkServerUrl: ARKD!, db })
       return new SqliteAtomicSwapRepository(db).get(r.swapId)?.state === 'settled' || undefined
     }, 180_000)
     expect(lnd('lookupinvoice', r.paymentHash).state).toBe('SETTLED') // 3: re-funded → settled, payer paid
@@ -194,7 +194,7 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     arkFund((await funder.receiveAddress()).encode(), 2000)
     const coin = await waitFor('funder coin', async () => (await funder.ownVtxos())[0]) // 1: funder funded
     const inv = peer('addinvoice', '--amt', '21')
-    const init = await postJson('/v2/subdust/atomic/send/init', { invoice: inv.payment_request, userPubkey: hex.encode(await funder.xOnlyPublicKey()) })
+    const init = await postJson('/v1/swap/send/init', { invoice: inv.payment_request, userPubkey: hex.encode(await funder.xOnlyPublicKey()) })
     expect(init.status).toBe(200) // 2: init ok
     const i = init.body
     const info = await funder.getInfo()
@@ -224,7 +224,7 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     const presigs = await presignClaim(shared, split.outputs, unroll, funder.identity)
     expect(presigs.arkTx).toBeTruthy() // 3: funded + presigned
     const body = { swapId: i.swapId, fundingOutpoint: `${outpoint.txid}:${outpoint.vout}`, presigs }
-    const results = await Promise.all([postJson('/v2/subdust/atomic/send/fund', body), postJson('/v2/subdust/atomic/send/fund', body)])
+    const results = await Promise.all([postJson('/v1/swap/send/fund', body), postJson('/v1/swap/send/fund', body)])
     const claimed = results.filter((x) => x.body.status === 'claimed')
     const refused = results.filter((x) => x.body.status !== 'claimed')
     expect(claimed).toHaveLength(1) // 4: exactly one claimed
@@ -234,12 +234,12 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
     expect(peer('lookupinvoice', inv.r_hash).state).toBe('SETTLED') // 7: paid (once — LND refuses a second)
   }, 300_000)
 
-  // send-resume (F6/F13), as a real restart: subdustd dies while its LN payment
+  // send-resume (F6/F13), as a real restart: arkswapd dies while its LN payment
   // is in flight. The bridge's send call breaks with the swap ln_inflight — the
-  // NWC layer must call that unresolved, not failed. The restarted subdustd
+  // NWC layer must call that unresolved, not failed. The restarted arkswapd
   // resolves the payment from LND once the payee settles and claims; the
   // bridge's resume converges to claimed with the preimage.
-  test('send-resume (F6/F13): subdustd restarts mid-payment; the send is unresolved, then resumes to claimed', async () => {
+  test('send-resume (F6/F13): arkswapd restarts mid-payment; the send is unresolved, then resumes to claimed', async () => {
     const identity = SingleKey.fromPrivateKey(randomBytes(32))
     const wallet = await Wallet.create({
       identity,
@@ -256,21 +256,21 @@ describe.skipIf(!ARKD || !SUBDUSTD)('atomic drills (bridge client × subdustd) o
       const hash = sha256(preimage)
       const bolt11 = peer('addholdinvoice', hash, '--amt', '21').payment_request
       const deps = { wallet, arkServerUrl: ARKD!, db, notify: undefined }
-      const lightning = { solver: undefined as never, subdustdUrl: SUBDUSTD! }
+      const lightning = { solver: undefined as never, arkswapdUrl: ARKSWAPD! }
       const sending = sendLightning({ ...deps, lightning }, bolt11).catch((e) => e)
       await waitFor('our HTLC held by the payee', () => (peer('lookupinvoice', hash).state === 'ACCEPTED' ? true : undefined), 90_000)
       const repo = new SqliteAtomicSwapRepository(db)
       const row = repo.getByPaymentHash(hash)!
       expect(row.direction).toBe(SwapDirection.Send) // 2: init ok
       expect(row.fundingOutpoint).toBeTruthy() // 3: funded + presigned
-      execFileSync('docker', ['restart', 'subdustd'])
+      execFileSync('docker', ['restart', 'arkswapd'])
       const outcome = await sending
       expect(outcome).toBeInstanceOf(LnSendUnresolved) // the NWC row would stay pending
       expect(repo.get(row.id)?.state).toBe('ln_inflight') // 4: stuck paid-in-flight, unclaimed
-      await waitFor('subdustd back', healthy, 60_000)
+      await waitFor('arkswapd back', healthy, 60_000)
       peer('settleinvoice', preimage)
       await waitFor('the bridge resume to converge on claimed', async () => {
-        await resumeAtomicSends({ ...deps, subdustdUrl: SUBDUSTD! })
+        await resumeAtomicSends({ ...deps, arkswapdUrl: ARKSWAPD! })
         return repo.get(row.id)?.state === 'claimed' || undefined
       }, 180_000) // 5: claimed via the restarted server's resolve, no operator help
       const [txid, vout] = row.fundingOutpoint!.split(':')

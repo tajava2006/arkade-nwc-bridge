@@ -39,7 +39,7 @@ import { openDatabase } from '../../src/db'
 // a fresh txid (regular + sub-dust split to ourselves) when the clean one is
 // poisoned.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/atomic_refund_poison.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/atomic_refund_poison.test.ts
 
 const ARKD = process.env.REGTEST_ARKD_URL
 const REGTEST_DIR = process.env.REGTEST_DIR

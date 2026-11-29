@@ -13,7 +13,7 @@ import {
 import type { Network } from '../defaults'
 import { getVaultVtxo, type VaultVtxo } from './vault'
 import { availableExitPath, swapPreimageFor } from './csv'
-import { finalizeConditionInput } from '../atomic/onchain_leaf'
+import { finalizeConditionInput } from 'arkswap-core'
 
 // The last exit step: spend fully-unrolled vtxos through their CSV exit
 // path to a plain address. Local adaptation of the SDK's

@@ -2,7 +2,7 @@
 
 > **2026-11 — Lightning moved off Boltz.** Every Lightning receive — NWC
 > `make_invoice` and the CLINK noffer, any amount — is now an atomic receive
-> against the operator's `subdustd` (decision D10: a solver's hold invoice
+> against the operator's `arkswapd` (decision D10: a solver's hold invoice
 > cannot carry a NIP-57 description hash), 1:1 with no fee. Sections that
 > describe Boltz reverse swaps, the ≥dust/sub-dust split or
 > `clink_offer_receipts` are history; CLINK receipts all go through
@@ -104,7 +104,7 @@ spend it, so the swap strands. This is the receive-side mirror of the send-side
 sub-dust problem. `createLightningInvoice` would reject or strand it.
 
 So `handleOfferRequest` branches on `amount < 330` and calls the atomic sub-dust
-route on Boltz (`POST /v2/subdust/atomic/receive/init {amount, paymentHash,
+route on Boltz (`POST /v1/swap/receive/init {amount, paymentHash,
 userPubkey, descriptionHash?}`), driven from
 [`atomic_receive.ts`](src/atomic_receive.ts):
 
@@ -148,16 +148,16 @@ received over the atomic path (1 sat), alongside an atomic sub-dust send.
 
 ### 3b. LN receive of dust+: the VHTLC (F32, 2026-11)
 
-Every LN receive is an atomic receive on subdustd (D10); from dust up it rides
+Every LN receive is an atomic receive on arkswapd (D10); from dust up it rides
 the SDK VHTLC with the bridge as receiver. Before the claim shows the preimage,
-`checkReceiveBeforeClaim` holds subdustd's offer to the timing inequalities
+`checkReceiveBeforeClaim` holds arkswapd's offer to the timing inequalities
 (R1: an on-chain claim can still beat T; R2: the funding batch outlives an
-unroll; R4: the hold invoice's CLTV outlasts T and subdustd's refund; C1/R5:
+unroll; R4: the hold invoice's CLTV outlasts T and arkswapd's refund; C1/R5:
 our leaf matures first; depth is a timing budget, not checked) — failing any, we never claim, no
 preimage leaves, and the payer's HTLC times out back to them. The VHTLC is
 vaulted before the claim. If the claim doesn't land — the VHTLC unrolled, or
 arkd refusing it up to the R1 deadline — the exit engine claims on chain with
-the preimage before T (EXIT_DESIGN §5b), and subdustd settles from that claim.
+the preimage before T (EXIT_DESIGN §5b), and arkswapd settles from that claim.
 
 ## 4. Onchain onboarding: native boarding vs Boltz chain swap
 

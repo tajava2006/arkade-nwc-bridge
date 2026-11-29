@@ -36,16 +36,16 @@ src/
                                baselines — no backfill), own-boarding-input
                                sweep suppression, esplora-confirmed settles
   wallet.ts                  — privateKey → SingleKey → Wallet (in-memory repos)
-  lightning_config.ts        — data/config.json `lightning` block (subdustd
+  lightning_config.ts        — data/config.json `lightning` block (arkswapd
                                URL), strict; the solver-era keys refuse with
                                the reason; absent ⇒ Ark-only boot, LN
                                methods refuse
   ln_send.ts                 — sendLightning: every amount → atomic send
-                               (subdustd, D11); LnSendUnresolved keeps the
+                               (arkswapd, D11); LnSendUnresolved keeps the
                                NWC row pending, too few coins → LnSendRefused
                                (insufficientFunds)
   ln_receive.ts              — issueInvoice: EVERY amount → atomic receive on
-                               subdustd (D10: NIP-57 description hash) + the
+                               arkswapd (D10: NIP-57 description hash) + the
                                reconcile that claims and flips NWC rows
   ln_ledger.ts               — settle/failOutgoing (pending-gated, + budget
                                counter), reconcileAtomicSendRows (M1 — the
@@ -78,11 +78,11 @@ src/
                                exit_dest table — then an exact-fee no-change
                                send-all of the fuel P2TR, RBF-boostable)
   atomic/push_ws.ts          — push channel for atomic swaps: subscribes
-                               subdustd's swap.update ws (/v2/ws) by swap id
+                               arkswapd's swap.update ws (/v1/ws) by swap id
                                and pokes the reconciler on transitions. Pure
                                accelerator — the 30s reconciler stays the
                                backstop; dead endpoint degrades to polling.
-                               URL derived from lightning.subdustdUrl
+                               URL derived from lightning.arkswapdUrl
   polyfills.ts               — @noble/curves + @scure/btc-signer ESM warming
                                (bun async-ESM require trap) + EventSource shim
   index.ts                   — three-mode boot (setup / ready / degraded);
@@ -137,7 +137,7 @@ src/
     get_balance.ts           — (available + recoverable) × 1000 msat
     make_invoice.ts          — invoice via the shared LN-receive core
                                (ln_receive.ts, same core as the CLINK noffer):
-                               an atomic receive on subdustd for any amount,
+                               an atomic receive on arkswapd for any amount,
                                1:1 (ATOMIC_SUBDUST_PLAN.md)
     pay_invoice.ts           — via ln_send.ts (atomic, any amount);
                                amount stays the invoice nominal, fees_paid =
@@ -170,15 +170,23 @@ src/
     views/                   — server-rendered pages incl. setup.ts,
                                degraded.ts, exit.ts + exit_detail.ts;
                                layout.ts injects the SSE client JS
-subdustd/                    — separate service (own entrypoint + Dockerfile,
-                               build context = this repo root): the server side
-                               of the atomic swaps (every send and receive, any
-                               amount — D10/D11), imports src/atomic so
-                               client and server share one protocol lib. Same
-                               no-env rule: one strict JSON config (unknown keys
-                               fail boot). See subdustd/README.md for the knob
-                               table carried over from the Boltz fork;
-                               float.ts renews its own float (SM-29)
+packages/                    — bun workspace packages (root package.json `workspaces`)
+  arkswap-core/              — the swap PROTOCOL, shared by both ends: 4-leaf
+                               shared vtxo + VHTLC scripts, tx builders/presigns,
+                               the timing policy (vhtlc.ts) each side checks the
+                               other against, funding-coin selection, chain
+                               backends (bitcoind / esplora). Imported as
+                               `arkswap-core`; one copy so client and server
+                               can't drift — a protocol change lands on both
+                               sides in one commit
+  arkswapd/                  — the swap provider (the server side of every LN
+                               send and receive, any amount — D10/D11; was
+                               `subdustd` until 2026-11-29): own entrypoint +
+                               Dockerfile (build context = this repo root),
+                               imports only arkswap-core. Same no-env rule: one
+                               strict JSON config (unknown keys fail boot). See
+                               packages/arkswapd/README.md; float.ts renews its
+                               own float, onchain.ts enforces the VHTLC on chain
 scripts/
   show-nsec.ts               — recovery: print npub/nsec from sqlite
   show-btc-key.ts            — recovery: same key as WIF + tr() descriptor
@@ -270,7 +278,7 @@ row exists. Logs go to stdout; when running in background pipe to
   `data/config.json` > `bridge_server` row > defaults, so a docker/regtest
   config.json still wins over the fresh-start row. The file is intentionally
   absent from a fresh clone; don't add it to defaults or examples checked
-  into the repo. Lightning is config.json-only (`lightning`: the subdustd
+  into the repo. Lightning is config.json-only (`lightning`: the arkswapd
   URL — operator infrastructure, strictly parsed); without it the bridge
   boots Ark-only. `nostrRelays` in the same
   file replaces OUTBOX_BOOTSTRAP_RELAYS + NWC_RELAYS_FALLBACK (private
@@ -324,7 +332,7 @@ row exists. Logs go to stdout; when running in background pipe to
   F32 (operator workspace `F32_VHTLC_PLAN.md`) a swap of dust or more uses the
   SDK VHTLC — both sides have a unilateral leaf, and both check the other's
   timeouts (`checkSendOffer` / `checkReceiveBeforeClaim` in
-  `src/atomic/vhtlc.ts`) before committing. Below dust the 4-leaf script
+  `packages/arkswap-core/src/vhtlc.ts`) before committing. Below dust the 4-leaf script
   stays: its claimer has no unilateral path, so a funder who unrolls
   mid-payment keeps up to `a` (< dust, less than the unroll costs). The
   timing inequalities are the plan's §4–§6 — change a delay or window only

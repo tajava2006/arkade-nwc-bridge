@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { selectSpendInputs, type SelectionCoin } from '../../src/coin_select'
+import { selectSpendInputs, type SelectionCoin } from 'arkswap-core'
 
 // The policy under test is an economic one, so every case below is written as
 // "which coin does the wallet lose the least by spending". The objective it

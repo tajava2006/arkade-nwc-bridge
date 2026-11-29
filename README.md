@@ -6,7 +6,7 @@ Alby, …) Lightning payments without needing to run a Lightning node.
 Clients **send** over NWC (`pay_invoice`); **receiving** is over a
 static [CLINK noffer](RECEIVE_DESIGN.md), not per-client NWC invoices.
 The Lightning side is handled by the Ark server operator's own atomic
-swap service, `subdustd` (in this repo), against an
+swap service, `arkswapd` (in this repo), against an
 [Ark Protocol](https://arkadeos.com) wallet — both directions, any
 amount down to 1 sat.
 
@@ -35,7 +35,7 @@ nostr client  ──┐
                 │   (NIP-47 over nostr relays)
                 ▼
        ╔══════════════════════╗      ┌────────────┐
-       ║  arkade-nwc-bridge   ║◄────►│ subdustd   │  ◄── Lightning
+       ║  arkade-nwc-bridge   ║◄────►│ arkswapd   │  ◄── Lightning
        ║  (this repo, your    ║      │            │
        ║   machine, 24/7)     ║      └────────────┘
        ║                      ║      ┌────────────┐
@@ -44,9 +44,9 @@ nostr client  ──┐
 ```
 
 Funds live as VTXOs in your Ark wallet. Every Lightning payment, either
-way, is subdustd's atomic swap: a shared VTXO with pre-signed spends, where
+way, is arkswapd's atomic swap: a shared VTXO with pre-signed spends, where
 the preimage that pays one side is the one that settles the other. A send
-is claimed by subdustd only with the payment's preimage — so it gets the
+is claimed by arkswapd only with the payment's preimage — so it gets the
 sats only by paying the invoice — and a failed payment is unwound back to
 you at once.
 Sends arrive over NWC (`pay_invoice`); receives come through the CLINK
@@ -98,7 +98,7 @@ docker port mapping enforcing loopback at the host.)
 ### Running in Docker
 
 Use this if you want the bridge inside an existing self-hosted stack
-(e.g. alongside a personal Ark server and subdustd running in the same
+(e.g. alongside a personal Ark server and arkswapd running in the same
 compose network).
 
 ```bash
@@ -153,7 +153,7 @@ worth knowing first:
 - **Lightning comes with the Ark server, not on its own.** The swap
   services keep their Ark-side liquidity on one Ark server, so they can
   only swap for that server. Lightning is the `lightning` block in
-  `config.json` — `subdustdUrl`, from the operator of that Ark server; the
+  `config.json` — `arkswapdUrl`, from the operator of that Ark server; the
   block is parsed strictly and a malformed one refuses boot. Without it the
   bridge runs Ark-only.
 - **Only on a fresh start.** VTXOs exist on one Ark server and mean
@@ -197,8 +197,8 @@ NIP-47 methods implemented:
 
 - `get_info`
 - `get_balance`
-- `make_invoice` (Lightning → Ark via subdustd's atomic receive, any amount)
-- `pay_invoice` (Ark → Lightning via subdustd's atomic send, any amount)
+- `make_invoice` (Lightning → Ark via arkswapd's atomic receive, any amount)
+- `pay_invoice` (Ark → Lightning via arkswapd's atomic send, any amount)
 - `lookup_invoice`
 - `list_transactions`
 
@@ -208,7 +208,7 @@ clients fall back to polling, which is fine for the zap use case.
 ### Receiving
 
 `make_invoice` and the static [CLINK noffer](RECEIVE_DESIGN.md) share one
-LN-receive core (`src/ln_receive.ts`) — an atomic receive against subdustd
+LN-receive core (`src/ln_receive.ts`) — an atomic receive against arkswapd
 for every amount, carrying a NIP-57 description hash when the payer zaps —
 so a connected NWC client and a noffer payer get identical behavior, a
 1-sat zap included.
@@ -290,7 +290,7 @@ small marker slots. No client framework, no build step.
   automatically over time, or at once via a consolidate-all refresh or a
   cooperative (onchain) offboard.
 - **Lightning sends carry a fee** — a small fixed share of the amount
-  (subdustd pays the routing out of it); receives carry none.
+  (arkswapd pays the routing out of it); receives carry none.
   You'll see it as `fees_paid` in the per-connection history, and on the
   Send tab before you confirm.
 - **Backup the nsec separately.** Your Ark identity is the `nsec`

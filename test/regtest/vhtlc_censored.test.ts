@@ -19,10 +19,10 @@ import {
 } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository } from '../../src/atomic'
 import { driveAtomicReceive, issueAtomicReceive } from '../../src/atomic/receive'
-import { atomicSubdustSend, resumeAtomicSends } from '../../src/atomic/send'
-import { policyFor, receiveClaimDeadline, unrollDeadline } from '../../src/atomic/vhtlc'
-import { BitcoindOnchainProvider, BitcoindRpc } from '../../src/chain/bitcoind'
-import { findSpender } from '../../src/chain/spender'
+import { atomicSend, resumeAtomicSends } from '../../src/atomic/send'
+import { policyFor, receiveClaimDeadline, unrollDeadline } from 'arkswap-core'
+import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
+import { findSpender } from 'arkswap-core'
 import { openDatabase } from '../../src/db'
 import { startExitEngine, type ExitEngine } from '../../src/exit/engine'
 import { getExitOp } from '../../src/exit/ops'
@@ -32,17 +32,17 @@ import { getVaultVtxo } from '../../src/exit/vault'
 // one transaction that would settle the user's side. A proxy in front of arkd
 // refuses /v1/tx/submit on cue; the bridge runs its real code against it.
 //   R1 — a receive's claim is refused. At the R1 deadline the bridge claims on
-//        chain (unroll, d_c, preimage leaf) before T; subdustd reads the
+//        chain (unroll, d_c, preimage leaf) before T; arkswapd reads the
 //        preimage out of that claim and settles the payer — nobody loses.
-//   S4 — a send's T refund is refused and subdustd is gone. At the unroll
+//   S4 — a send's T refund is refused and arkswapd is gone. At the unroll
 //        deadline (before the batch can be swept) the bridge unrolls and takes
 //        the funding back through its lone leaf after d_s.
 // The deadlines are wall-clock checks in the bridge, so the drill moves the
 // process clock (setSystemTime) for that one pass; chain time moves with
 // setmocktime relative to MTP. Run it alone or last.
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/vhtlc_censored.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/vhtlc_censored.test.ts
 
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 const BITCOIND = process.env.REGTEST_BITCOIND_URL ?? 'http://localhost:18443'
@@ -102,13 +102,13 @@ const proxy = (upstream: string, refuse: (req: Request, path: string) => boolean
   return { state, url: `http://localhost:${server.port}`, stop: () => server.stop(true) }
 }
 
-describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its side on chain', () => {
+describe.skipIf(!ARKSWAPD_URL)('the operator censors: the bridge settles its side on chain', () => {
   const rpc = new BitcoindRpc({ url: BITCOIND, user: 'admin1', password: '123' })
   const btc = new BitcoindRpc({ url: `${BITCOIND}/wallet/default`, user: 'admin1', password: '123' })
   const chain = new BitcoindOnchainProvider(rpc)
-  // arkd minus /v1/tx/submit; subdustd minus /send/fund (S4: "gone" once funded)
+  // arkd minus /v1/tx/submit; arkswapd minus /send/fund (S4: "gone" once funded)
   const arkd = proxy(ARKD, (req, path) => req.method === 'POST' && path === '/v1/tx/submit')
-  const subdustd = proxy(SUBDUSTD_URL ?? 'http://localhost:1', (_req, path) => path.endsWith('/atomic/send/fund'))
+  const arkswapd = proxy(ARKSWAPD_URL ?? 'http://localhost:1', (_req, path) => path.endsWith('/swap/send/fund'))
   const payers: ChildProcess[] = []
   let miner: string
   let ticking: ReturnType<typeof setInterval> | undefined
@@ -150,14 +150,14 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
     for (const p of payers) p.kill()
     for (const e of engines) e.stop()
     arkd.stop()
-    subdustd.stop()
+    arkswapd.stop()
     await releaseClock(rpc).catch(() => {})
   })
 
-  test('R1: our claim is refused → at the deadline the bridge claims on chain, before T, and subdustd still settles', async () => {
-    arkd.state.on = subdustd.state.on = false
+  test('R1: our claim is refused → at the deadline the bridge claims on chain, before T, and arkswapd still settles', async () => {
+    arkd.state.on = arkswapd.state.on = false
     // a fresh float coin: earlier unrolls dragged float change on chain
-    const floatAddr = execFileSync('sh', ['-c', "docker logs subdustd 2>&1 | grep -oE 'top-up address tark1[a-z0-9]+' | tail -1"], { encoding: 'utf8' })
+    const floatAddr = execFileSync('sh', ['-c', "docker logs arkswapd 2>&1 | grep -oE 'top-up address tark1[a-z0-9]+' | tail -1"], { encoding: 'utf8' })
       .trim()
       .split(' ')
       .pop()!
@@ -166,11 +166,11 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
     sh('exec', 'arkd', 'ark', 'send', '--to', floatAddr, '--amount', '20000', '--password', 'secret')
     const b = await bridge('r1')
     engines.push(b.engine)
-    const deps = { identity: b.identity, arkServerUrl: arkd.url, db: b.db, subdustdUrl: SUBDUSTD_URL!, startExit: b.startExit }
+    const deps = { identity: b.identity, arkServerUrl: arkd.url, db: b.db, arkswapdUrl: ARKSWAPD_URL!, startExit: b.startExit }
     const issued = await issueAtomicReceive(deps, 5_000, undefined, 'r1 drill')
     payers.push(spawn('docker', ['exec', 'lnd-peer', 'lncli', '--network=regtest', 'payinvoice', '--force', issued.invoice], { stdio: 'ignore' }))
-    const st = await waitFor('subdustd funded the VHTLC', async () => {
-      const s = (await (await fetch(`${SUBDUSTD_URL}/v2/subdust/atomic/receive/status?swapId=${issued.swapId}`)).json()) as any
+    const st = await waitFor('arkswapd funded the VHTLC', async () => {
+      const s = (await (await fetch(`${ARKSWAPD_URL}/v1/swap/receive/status?swapId=${issued.swapId}`)).json()) as any
       return s.state === 'funded' ? s : undefined
     })
     expect(st.script).toBe('vhtlc')
@@ -195,7 +195,7 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
     await at(deadline + 30, () => driveAtomicReceive(deps, issued.swapId))
     expect(getExitOp(b.db, txid!, vout)).not.toBeNull()
 
-    // unrolled (subdustd's executor joins in; a lost anchor race is retried by the reconciler)
+    // unrolled (arkswapd's executor joins in; a lost anchor race is retried by the reconciler)
     await waitFor('the exit op waiting on d_c', async () => {
       await driveAtomicReceive(deps, issued.swapId).catch(() => {})
       return getExitOp(b.db, txid!, vout)?.state === 'waiting' ? true : undefined
@@ -212,14 +212,14 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
     expect(spent.txid).toBe(op.sweepTxid!)
     expect(spent.witness.some((w) => w.length === 32 && sha256hex(w) === issued.paymentHash)).toBe(true)
 
-    // subdustd's change in the same Ark tx came on chain with the VHTLC: swept back to its fuel after the exit delay
-    // outputs: the VHTLC, subdustd's change (when any), the P2A anchor
+    // arkswapd's change in the same Ark tx came on chain with the VHTLC: swept back to its fuel after the exit delay
+    // outputs: the VHTLC, arkswapd's change (when any), the P2A anchor
     const { vout: outs } = await rpc.call<{ vout: unknown[] }>('getrawtransaction', [txid, true])
     if (outs.length > 2) {
-      await waitFor('subdustd sweeping its unrolled change', async () => ((await chain.getTxOutspends(txid!))[1]?.spent ? true : undefined))
+      await waitFor('arkswapd sweeping its unrolled change', async () => ((await chain.getTxOutspends(txid!))[1]?.spent ? true : undefined))
     }
 
-    // subdustd harvests the preimage from that claim and settles; the payer is paid, the row converges
+    // arkswapd harvests the preimage from that claim and settles; the payer is paid, the row converges
     await waitFor('the payer to see SUCCEEDED', () =>
       peer('listpayments', '--include_incomplete', '--max_payments', '300').payments.find((p: any) => p.payment_hash === issued.paymentHash)?.status ===
       'SUCCEEDED'
@@ -232,8 +232,8 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
     })
   }, 900_000)
 
-  test('S4: the T refund is refused and subdustd is gone → at the unroll deadline the bridge takes the funding back on chain', async () => {
-    arkd.state.on = subdustd.state.on = false
+  test('S4: the T refund is refused and arkswapd is gone → at the unroll deadline the bridge takes the funding back on chain', async () => {
+    arkd.state.on = arkswapd.state.on = false
     const b = await bridge('s4')
     engines.push(b.engine)
     const wallet = await Wallet.create({
@@ -250,12 +250,12 @@ describe.skipIf(!SUBDUSTD_URL)('the operator censors: the bridge settles its sid
       sh('exec', 'arkd', 'ark', 'send', '--to', await wallet.getAddress(), '--amount', '6000', '--password', 'secret')
       await waitFor('the wallet funded', async () => ((await wallet.getBalance()).available >= 6_000 ? true : undefined))
       // no esploraUrl: the refund's MTP pre-check would only say "not yet" — the drill moves the process clock instead
-      const deps = { wallet, arkServerUrl: arkd.url, db: b.db, subdustdUrl: subdustd.url, startExit: b.startExit }
+      const deps = { wallet, arkServerUrl: arkd.url, db: b.db, arkswapdUrl: arkswapd.url, startExit: b.startExit }
       const inv = peer('addinvoice', '--amt', '5000')
 
-      // funded, then subdustd never hears of it: the swap sits at ln_inflight with nobody to pay or cancel
-      subdustd.state.on = true
-      await expect(atomicSubdustSend(deps, inv.payment_request, 5_000)).rejects.toThrow()
+      // funded, then arkswapd never hears of it: the swap sits at ln_inflight with nobody to pay or cancel
+      arkswapd.state.on = true
+      await expect(atomicSend(deps, inv.payment_request, 5_000)).rejects.toThrow()
       const repo = new SqliteAtomicSwapRepository(b.db)
       const swap = repo.listResumable().find((s) => s.paymentHash === inv.r_hash)!
       expect(swap.state).toBe('ln_inflight')

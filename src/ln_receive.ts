@@ -5,8 +5,8 @@ import { issueAtomicReceive, driveAtomicReceives, type AtomicReceiveDeps } from 
 import { SqliteAtomicSwapRepository, SwapDirection } from './atomic'
 import type { NotifyFn } from './nostr/notifier'
 
-// Every LN receive is an ATOMIC receive against subdustd, whatever the amount
-// (D10): the bridge generates the preimage, subdustd mints a HOLD invoice
+// Every LN receive is an ATOMIC receive against arkswapd, whatever the amount
+// (D10): the bridge generates the preimage, arkswapd mints a HOLD invoice
 // (carrying the NIP-57 description hash when given),
 // funds a shared vtxo once the payer's HTLC is held, and we claim with our own
 // preimage. The bridge owns the preimage, so receipts use it directly.
@@ -14,8 +14,8 @@ import type { NotifyFn } from './nostr/notifier'
 export interface LnReceiveDeps {
   /** Ark wallet — the receive claims to its address; wallet.identity signs. */
   wallet: Wallet
-  /** subdustd's API base. */
-  subdustdUrl: string
+  /** arkswapd's API base. */
+  arkswapdUrl: string
   /** ASP (arkd) REST base — the claim needs server params. */
   arkServerUrl: string
   /** sqlite handle — atomic receives persist for restart-safe claiming. */
@@ -31,7 +31,7 @@ function atomicDeps(deps: LnReceiveDeps): AtomicReceiveDeps {
     identity: deps.wallet.identity,
     arkServerUrl: deps.arkServerUrl,
     db: deps.db,
-    subdustdUrl: deps.subdustdUrl,
+    arkswapdUrl: deps.arkswapdUrl,
     notify: deps.notify,
     startExit: deps.startExit,
   }
@@ -78,7 +78,7 @@ export interface IssuedInvoice {
  * Mint a BOLT11 that lands on Ark — the single LN-receive entry point (CLINK
  * offers, NWC make_invoice). Atomic either way it ends: the preimage is
  * revealed only by our claim, so either the payer is settled and the vtxo is
- * ours, or T passes and subdustd refunds the payer — never debited without
+ * ours, or T passes and arkswapd refunds the payer — never debited without
  * the vtxo arriving (ATOMIC_SUBDUST_PLAN.md §3).
  *
  * Any new LN receive entry point MUST go through here.
@@ -103,9 +103,9 @@ const EXPIRY_GRACE_SECONDS = 15 * 60
 
 /**
  * Boot + periodic pass for atomic sub-dust receives. Two jobs:
- *  1. drive every non-terminal receive swap (poll subdustd status → once funded,
- *     verify-before-act, claim revealing our preimage, then settle subdustd's hold
- *     invoice) — restart-safe, so a swap subdustd funded while we were down resumes.
+ *  1. drive every non-terminal receive swap (poll arkswapd status → once funded,
+ *     verify-before-act, claim revealing our preimage, then settle arkswapd's hold
+ *     invoice) — restart-safe, so a swap arkswapd funded while we were down resumes.
  *  2. flip the matching `transactions` row (NWC make_invoice, swap_id IS NULL)
  *     to settled with our own preimage, or to expired once the grace passes.
  *  3. terminalize never-funded receives past their invoice expiry (below).
@@ -116,12 +116,12 @@ export type ExpiryDecoder = (invoice: string) => number
 
 /**
  * Terminalize never-funded receives past their invoice expiry. A receive stuck
- * at `invoice_issued` (subdustd never funded — empty mini-wallet, or the old
+ * at `invoice_issued` (arkswapd never funded — empty mini-wallet, or the old
  * funding bug) can't complete: its held hold-invoice htlc just times out and
  * refunds the payer. Without this, driveAtomicReceives polls its status every
  * tick forever. Keyed off the invoice's own expiry (decoded from the stored
  * BOLT11), so it covers both NWC and CLINK receives (only NWC has a
- * `transactions` row). funded/claimed are in-flight and left alone (subdustd
+ * `transactions` row). funded/claimed are in-flight and left alone (arkswapd
  * refunds funded past T; claimed retries settle). Returns the swept swap ids.
  */
 export function sweepExpiredAtomicReceives(

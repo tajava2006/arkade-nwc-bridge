@@ -1,8 +1,8 @@
 import type { Database } from 'bun:sqlite'
-import { SwapDirection } from './params'
-import { assertTransition, isTerminal, type AtomicSwapState } from './state'
-import type { AtomicPresig } from './tx'
-import type { VhtlcDelays } from './vhtlc'
+import { SwapDirection } from 'arkswap-core'
+import { assertTransition, isTerminal, type AtomicSwapState } from 'arkswap-core'
+import type { AtomicPresig } from 'arkswap-core'
+import type { VhtlcDelays } from 'arkswap-core'
 
 // Persistent store for in-flight atomic swaps (ATOMIC_SUBDUST_PLAN.md §3.4).
 // Pre-signatures, the preimage, and swap state MUST survive a restart — losing
@@ -189,7 +189,7 @@ export class SqliteAtomicSwapRepository {
     return this.get(id)!
   }
 
-  /** A receive learns its script only from subdustd's status; record it so the row alone can rebuild it. */
+  /** A receive learns its script only from arkswapd's status; record it so the row alone can rebuild it. */
   setScript(id: string, s: { refundLocktime: number; peerPubkey: string; vhtlc?: VhtlcDelays }): void {
     this.db
       .query('UPDATE atomic_swaps SET refund_locktime = ?, peer_pubkey = ?, vhtlc = ?, updated_at = ? WHERE id = ?')

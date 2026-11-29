@@ -6,9 +6,9 @@
 // (ln_receive.issueInvoice) straight from the host and prints the raw error,
 // so diagnosing does not need a working phone.
 //
-// Every receive is an atomic receive against subdustd (D10), funded from
-// subdustd's own Ark float — the usual reason receive breaks while sending
-// stays fine (sending needs no float: subdustd refuses with 503 when it
+// Every receive is an atomic receive against arkswapd (D10), funded from
+// arkswapd's own Ark float — the usual reason receive breaks while sending
+// stays fine (sending needs no float: arkswapd refuses with 503 when it
 // cannot fund the amount).
 //
 // Minting is cheap and reversible: an unpaid BOLT11 just expires, and no
@@ -54,14 +54,14 @@ if (!cfg.lightning) {
   process.exit(1)
 }
 console.log(`ark      : ${servers.arkServerUrl}`)
-console.log(`subdustd : ${cfg.lightning.subdustdUrl}`)
+console.log(`arkswapd : ${cfg.lightning.arkswapdUrl}`)
 console.log(`amount   : ${sats} sats\n`)
 
 const { wallet } = await initArkWallet({ ...cfg, ...servers }, hexToBytes(row.nsec_hex))
 
 try {
   const issued = await issueInvoice(
-    { wallet, db, subdustdUrl: cfg.lightning.subdustdUrl, arkServerUrl: servers.arkServerUrl },
+    { wallet, db, arkswapdUrl: cfg.lightning.arkswapdUrl, arkServerUrl: servers.arkServerUrl },
     { amountSats: sats, description: 'bridge receive probe' },
   )
   console.log(`OK   swap=${issued.swapId}`)

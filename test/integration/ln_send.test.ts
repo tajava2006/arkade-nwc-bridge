@@ -5,8 +5,8 @@ import { LnSendRefused, sendLightning } from '../../src/ln_send'
 import { INVOICE_21_SAT, INVOICE_2000_SAT, INVOICE_NO_AMOUNT, makeWalletStub } from '../helpers/mocks'
 
 // The single LN-send entry point (NWC pay_invoice + dashboard /send). Since D11
-// every amount takes the atomic send against subdustd; the send itself needs
-// arkd and subdustd and is covered on regtest (subdustd_send, ln_send, drill).
+// every amount takes the atomic send against arkswapd; the send itself needs
+// arkd and arkswapd and is covered on regtest (arkswapd_send, ln_send, drill).
 // Here: what is refused before anything is asked, and that both a sub-dust and a
 // dust+ amount go to the atomic path.
 
@@ -19,7 +19,7 @@ const base = {
   arkServerUrl: 'http://arkd.invalid',
   db: new Database(':memory:'),
   wallet: makeWalletStub(),
-  lightning: { subdustdUrl: 'http://subdustd.invalid' },
+  lightning: { arkswapdUrl: 'http://arkswapd.invalid' },
 }
 
 const offline = () => {
@@ -45,7 +45,7 @@ describe('sendLightning', () => {
       const err = await sendLightning(base, invoice).catch((e) => e)
       expect(err).toBeInstanceOf(Error)
       expect(err).not.toBeInstanceOf(LnSendRefused) // nothing to refuse on: it tried
-      expect(hit.some((u) => u.startsWith('http://arkd.invalid') || u.startsWith('http://subdustd.invalid'))).toBe(true)
+      expect(hit.some((u) => u.startsWith('http://arkd.invalid') || u.startsWith('http://arkswapd.invalid'))).toBe(true)
     }
   })
 })

@@ -1,14 +1,14 @@
 import type { Database } from 'bun:sqlite'
 import type { Wallet } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository, SwapDirection } from './atomic'
-import { AtomicInsufficientFunds, atomicSubdustSend } from './atomic/send'
+import { AtomicInsufficientFunds, atomicSend } from './atomic/send'
 import { decodeInvoice } from './lib/bolt11'
 import type { NotifyFn } from './nostr/notifier'
 
-/** The Lightning rail: subdustd, for every amount (D11). Absent ⇒ the bridge runs Ark-only. */
+/** The Lightning rail: arkswapd, for every amount (D11). Absent ⇒ the bridge runs Ark-only. */
 export interface LightningRails {
-  /** subdustd's API base. */
-  subdustdUrl: string
+  /** arkswapd's API base. */
+  arkswapdUrl: string
 }
 
 export interface LnSendDeps {
@@ -32,7 +32,7 @@ export interface LnSendResult {
 }
 
 /**
- * A payment the rail cannot call either way yet: subdustd had the presigs and
+ * A payment the rail cannot call either way yet: arkswapd had the presigs and
  * never answered, so it may still pay. The caller must leave its ledger row
  * pending — marking it failed would release a reservation for money that may
  * have moved. The atomic reconcile resolves it from the swap row.
@@ -52,7 +52,7 @@ export class LnSendRefused extends Error {
 /**
  * Pay a BOLT11 over Lightning from the Ark wallet — the single LN-send entry
  * point (NWC pay_invoice, dashboard /send). Every amount goes through the
- * atomic send against subdustd (D11): a shared vtxo subdustd can claim only
+ * atomic send against arkswapd (D11): a shared vtxo arkswapd can claim only
  * with the preimage (= the invoice paid), else the funding comes back.
  */
 export async function sendLightning(deps: LnSendDeps, invoice: string): Promise<LnSendResult> {
@@ -66,12 +66,12 @@ export async function sendLightning(deps: LnSendDeps, invoice: string): Promise<
   if (sats <= 0) throw new LnSendRefused('0-amount invoices are not supported')
 
   try {
-    const r = await atomicSubdustSend(
+    const r = await atomicSend(
       {
         wallet: deps.wallet,
         arkServerUrl: deps.arkServerUrl,
         db: deps.db,
-        subdustdUrl: deps.lightning.subdustdUrl,
+        arkswapdUrl: deps.lightning.arkswapdUrl,
         notify: deps.notify,
       },
       invoice,
@@ -80,7 +80,7 @@ export async function sendLightning(deps: LnSendDeps, invoice: string): Promise<
     return { amount: r.amount, preimage: r.preimage, txid: r.txid, swapId: r.swapId }
   } catch (e) {
     if (e instanceof AtomicInsufficientFunds) throw new LnSendRefused(e.message, true)
-    // A throw that leaves the swap ln_inflight means subdustd had the presigs
+    // A throw that leaves the swap ln_inflight means arkswapd had the presigs
     // and never answered (a 503/502, a dropped connection): it may still pay.
     const row = new SqliteAtomicSwapRepository(deps.db).getByPaymentHash(decoded.paymentHash)
     if (row?.direction === SwapDirection.Send && row.state === 'ln_inflight') {

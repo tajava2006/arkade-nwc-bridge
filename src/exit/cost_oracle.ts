@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { estimateExit } from './estimate'
-import type { SelectionCoin } from '../coin_select'
+import type { SelectionCoin } from 'arkswap-core'
 
 /** All the oracle needs to price a coin — value is the caller's business. */
 export type ExitCostKey = Pick<SelectionCoin, 'txid' | 'vout'>

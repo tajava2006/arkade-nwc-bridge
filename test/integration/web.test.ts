@@ -127,11 +127,11 @@ const CFG: Config = {
   dbPath: '',
 }
 
-// subdustd's fee-rule endpoint, all the /send review asks of it.
-const FAKE_SUBDUSTD = Bun.serve({
+// arkswapd's fee-rule endpoint, all the /send review asks of it.
+const FAKE_ARKSWAPD = Bun.serve({
   port: 0,
   fetch: (req) =>
-    new URL(req.url).pathname === '/v2/subdust/atomic/send/fees'
+    new URL(req.url).pathname === '/v1/swap/send/fees'
       ? Response.json({ feePercent: 0.002 })
       : new Response('not found', { status: 404 }),
 })
@@ -146,8 +146,8 @@ function readyState(): AppStateRef {
       mode: 'ready',
       arkServerUrl: 'https://stub',
       wallet,
-      // subdustd's fee rule: 0.002% → 5 sats on the 250,000-sat review invoice.
-      lightning: { subdustdUrl: FAKE_SUBDUSTD.url.origin },
+      // arkswapd's fee rule: 0.002% → 5 sats on the 250,000-sat review invoice.
+      lightning: { arkswapdUrl: FAKE_ARKSWAPD.url.origin },
       nostr: STUB_NOSTR,
       offers: STUB_OFFERS,
       pool: STUB_POOL,

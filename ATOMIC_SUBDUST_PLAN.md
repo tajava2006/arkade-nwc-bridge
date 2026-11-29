@@ -8,7 +8,7 @@
 > collateral 소멸, 빈 지갑 받기 성립. v1 대비 차이는 §8 결정 기록.
 >
 > **⚠️ 2026-11 F32(D12): dust 이상 스왑은 이 문서의 4-leaf가 아니라 SDK VHTLC다.** 근거·타이밍 부등식·드릴은
-> 운영자 워크스페이스 `F32_VHTLC_PLAN.md`(코드 `src/atomic/vhtlc.ts`, 온체인 집행 = subdustd `onchain.ts` + bridge 탈출 엔진).
+> 운영자 워크스페이스 `F32_VHTLC_PLAN.md`(코드 `packages/arkswap-core/src/vhtlc.ts`, 온체인 집행 = arkswapd `onchain.ts` + bridge 탈출 엔진).
 > 이 문서의 4-leaf 설계는 **sub-dust(< dust)에만** 남는다 — 거기선 claimer 단독 경로가 없어도 도난 한도가 a < dust.
 >
 > **⚠️ 에픽 이후 진화: §10 + §11 + §12가 현행.** §11(2026-08-22)이 협조적 취소를 배선해 실패 회수
@@ -156,7 +156,7 @@ claim 스플릿 규칙 (`arkTx_c` 아웃풋):
 
 ```
 [보내기 ARK→LN]  F=유저(bridge), C=boltz
-1. bridge → POST /v2/subdust/atomic/send/init {invoice, userPubkey}
+1. bridge → POST /v1/swap/send/init {invoice, userPubkey}
    ← {swapId, boltzPubkey, T, d, serverParams}     (boltz 자본 커밋 없음 — 펍키만)
 2. bridge: 4-leaf 스크립트+funding tx 구성 → funding 제출(자기 단독 send) →
    claim 쌍 사전서명 2개 생성, DB 영속
@@ -169,7 +169,7 @@ claim 스플릿 규칙 (`arkTx_c` 아웃풋):
 
 [받기 LN→ARK]  F=boltz, C=유저(bridge)
 0. bridge: preimage P 생성·영속, H=sha256(P)
-   → POST /v2/subdust/atomic/receive/init {amount, paymentHash H, descriptionHash?, userPubkey}
+   → POST /v1/swap/receive/init {amount, paymentHash H, descriptionHash?, userPubkey}
    ← {swapId, invoice(hold, H, descHash)}          → 인보이스를 외부 결제자에게 (noffer)
 1. 외부 결제 → hold accepted → boltz: vtxo 선정 → 스크립트+funding 구성·제출 →
    claim 쌍 사전서명 → status={fundingOutpoint, params, presigs}
@@ -322,7 +322,7 @@ git worktree remove ../asub-01-poc && git branch -d asub/01-regtest-poc
   결정적 tx 빌더(funding / claim 쌍) + presig 생성·검증(부분서명 schnorr — verify-before-act)
   + 와이어 포맷(PSBT base64 — boltz vendored 사본이 그대로 쓰게 의존성 최소화)
   + refund/cancel/uexit 라이브 구성 헬퍼. DoD: #01 PoC를 이 lib로 재작성해 green (spike 폐기). → **통과.**
-  산출: `src/atomic/tx.ts`(buildClaimPair·presignClaim·verifyPresig·withPreimage·finishClaim·
+  산출: `packages/arkswap-core/src/tx.ts`(buildClaimPair·presignClaim·verifyPresig·withPreimage·finishClaim·
   collaborativeSpend/refundSpend/cancelSpend·buildUexitSweep·PSBT wire) + `test/unit/atomic_tx.test.ts`
   + `test/spike/atomic_poc.spike.ts`(이제 lib 구동). 전체 유닛 135 pass.
 
@@ -451,7 +451,7 @@ git worktree remove ../asub-01-poc && git branch -d asub/01-regtest-poc
     유닛 7종(크래시 대사/불통/blocktime lag/스왑별 격리). suite 367 pass.
   → **배선 실측 + exit-엔진 소유 GREEN (2026-07-17, regtest 풀 매트릭스)**:
   - `atomic_wired_e2e.spike.ts` (10/10): **프로덕션 wrapper** 첫 실측 — bridge B `issueAtomicReceive`+
-    `driveAtomicReceive` 수신 / bridge A `atomicSubdustSend` 송신, 각자 Wallet+db(운영자 "두 bridge"의
+    `driveAtomicReceive` 수신 / bridge A `atomicSend` 송신, 각자 Wallet+db(운영자 "두 bridge"의
     실질). ⚠ **버그 캐치**: atomicSubdustSend가 funded→claimed 직행(상태머신 위반) → mainnet이면 boltz
     결제·claim 후 throw(돈 나가고 실패 보고) → funded→ln_inflight→claimed로 수정. ⚠ **닫힌 루프 불가**:
     두 bridge가 한 boltz(=한 LN 노드) 공유라 A→B는 boltz-lnd 자기지불(LND 거부) → 각 측 외부 lnd 상대.
@@ -714,7 +714,7 @@ top-up 런북 소멸). 성립 조건 하나: **fulmine(client-lib)은 exit delay
 ### 10.4 whole-input 오름차순 펀딩 (양방향 공통)
 
 > ⚠️ **부분 대체 (2026-08-22)**: whole-input은 그대로지만, **bridge 보내기**의 "오름차순
-> 누적" 선택은 exit-cost 기반 **단독-우선** 선택으로 교체됐다 (bridge `src/coin_select.ts`,
+> 누적" 선택은 exit-cost 기반 **단독-우선** 선택으로 교체됐다 (bridge `packages/arkswap-core/src/coin_select.ts`,
 > 근거 = bridge `SEND_DESIGN.md` §8b). 병합이 오프체인에서 탈출체인을 합집합으로 물려주기
 > 때문 — 누적 규칙은 오염된 코인을 매번 끌고 들어간다. boltz **받기** 펀딩은 벤더된
 > `selectFundingInputs` 그대로 (boltz엔 vault/탈출비용 오라클이 없다).
@@ -782,7 +782,7 @@ T는 줄일 수 없다 — LN cltv 예산이 `(sendWindow − payMargin) / block
 
 새 트랜잭션 타입은 없다. §3.2의 취소 tx가 실제로 쓰이기 시작한 것뿐.
 
-**새 엔드포인트** `POST /v2/subdust/atomic/send/cancel`
+**새 엔드포인트** `POST /v1/swap/send/cancel`
 `{ swapId, fundingOutpoint, outputs[{script,amount}], presigs{arkTx,checkpoint} }`
 → `{ status: 'cancelled', cancelTxid }` | `{ status: 'refused'|<state>, error }`
 

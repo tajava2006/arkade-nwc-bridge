@@ -9,7 +9,7 @@ import {
   type OperatorInfo,
 } from '@arkade-os/sdk'
 import { getJson } from './atomic/http'
-import { sendFeeSats } from './atomic/fees'
+import { sendFeeSats } from 'arkswap-core'
 import { decodeInvoice } from './lib/bolt11'
 import { decode as decodeBolt11 } from 'light-bolt11-decoder'
 
@@ -46,13 +46,13 @@ export function classifyDestination(raw: string): Rail | null {
 
 /**
  * The reads the /send breakdown needs, fetched together. The preview asks
- * subdustd for its fee rule again when an invoice is pasted; this copy only
+ * arkswapd for its fee rule again when an invoice is pasted; this copy only
  * feeds the "empty the wallet over Lightning" hint.
  */
 export interface SendData {
   arkInfo: OperatorInfo
   vtxos: ExtendedVirtualCoin[]
-  /** subdustd's send fee rule; null without Lightning or when subdustd didn't answer. */
+  /** arkswapd's send fee rule; null without Lightning or when arkswapd didn't answer. */
   lnFeePercent: number | null
 }
 
@@ -195,16 +195,16 @@ export interface LnPreview {
   description: string
   paymentHash: string
   payee: string | undefined
-  /** subdustd's fee rule (percent), as it answered at preview. */
+  /** arkswapd's fee rule (percent), as it answered at preview. */
   feePercent: number
   feeSat: number
-  /** What leaves the wallet: invoice + fee. subdustd pays the routing itself. */
+  /** What leaves the wallet: invoice + fee. arkswapd pays the routing itself. */
   totalSat: number
 }
 
 /**
  * Pre-send breakdown for a bolt11 invoice: what's billed (invoice amount), the
- * fee and the total that leaves the wallet. Exact, because subdustd's fee is a
+ * fee and the total that leaves the wallet. Exact, because arkswapd's fee is a
  * fixed percentage and it fronts the routing cost (`sendFeeSats` is the formula
  * it charges with). The payee node key isn't in decodeInvoice's shape, so it's
  * pulled best-effort from the raw sections.
@@ -223,9 +223,9 @@ export function lightningPreview(invoice: string, feePercent: number): LnPreview
   }
 }
 
-/** subdustd's send fee rule, read before anything is initiated. */
-export async function subdustdFeePercent(subdustdUrl: string): Promise<number> {
-  const { feePercent } = await getJson<{ feePercent: unknown }>(`${subdustdUrl}/v2/subdust/atomic/send/fees`)
+/** arkswapd's send fee rule, read before anything is initiated. */
+export async function arkswapdFeePercent(arkswapdUrl: string): Promise<number> {
+  const { feePercent } = await getJson<{ feePercent: unknown }>(`${arkswapdUrl}/v1/swap/send/fees`)
   if (typeof feePercent !== 'number' || !Number.isFinite(feePercent) || feePercent < 0 || feePercent >= 100) {
     throw new Error(`unexpected fee rule ${JSON.stringify(feePercent)}`)
   }

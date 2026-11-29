@@ -55,7 +55,7 @@ Recording only — conversion is the SDK's job (VtxoManager auto-settles
 confirmed boarding UTXOs; `settlementConfig` is on in wallet.ts) and it
 exposes no event for it, so the watcher observes `wallet.getBoardingUtxos()`
 on its own 60s interval (deliberately NOT a `reconcileReceives` pass: that
-loop is poked by the subdustd ws for receive latency and must not wait on
+loop is poked by the arkswapd ws for receive latency and must not wait on
 esplora reads).
 
 - New outpoint → `pending` history row + operator DM (`onboard` notify kind).

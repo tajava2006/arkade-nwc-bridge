@@ -17,10 +17,10 @@ Lightning experience without running a Lightning node.
 
 The Lightning side is handled by the Ark server operator's own atomic
 swap service over [Ark Protocol](https://github.com/arkade-os/ts-sdk)
-VTXOs: `subdustd` (`subdustd/`, the shared-vtxo protocol in
+VTXOs: `arkswapd` (`packages/arkswapd/`, the shared-vtxo protocol in
 [ATOMIC_SUBDUST_PLAN.md](ATOMIC_SUBDUST_PLAN.md)), both directions, any
 amount. Until 2026-11 this was Boltz submarine/reverse swaps; an intent
-solver carried dust+ sends for a short while before subdustd took every
+solver carried dust+ sends for a short while before arkswapd took every
 amount (D11). The migration record is the operator workspace's
 `SOLVER_MIGRATION_PLAN.md`.
 
@@ -42,7 +42,7 @@ liquidity. Main use case: zapping from a nostr client like Amethyst.
 | Remote signer (NIP-46/Amber) delegation | **Rejected as infeasible** | See §6. |
 | VTXO renewal delegation (Fulmine) | **Not enabled** | Adding a `delegatorProvider` injects a delegation path into the offchain tapscript, which changes the Ark address even for the same key. The arkade.money wallet defaults to delegate=ON, so importing the same nsec there produced a different address — explicitly noted because we burned swap fees rediscovering this. We assume 24/7 uptime instead. |
 | HTTP exposure | **`127.0.0.1` bind, no auth** | All real outbound work goes through nostr relays (out-only). There's no inbound need; reverse proxy + auth would just complicate the threat model. |
-| Lightning infrastructure | **The operator's own subdustd, every amount both ways, from `data/config.json`** | One service, no third party anywhere in the swap or its refund path. Receives need it for the NIP-57 description hash (D10); sends went with it once a separate solver was left carrying one direction only (D11). Trade-off: the 4-leaf script gives subdustd no unilateral claim, so on a send it trusts the funder not to unroll mid-payment — fine while the funder is the operator's own bridge, a gate before anyone else uses it. |
+| Lightning infrastructure | **The operator's own arkswapd, every amount both ways, from `data/config.json`** | One service, no third party anywhere in the swap or its refund path. Receives need it for the NIP-57 description hash (D10); sends went with it once a separate solver was left carrying one direction only (D11). Trade-off: the 4-leaf script gives arkswapd no unilateral claim, so on a send it trusts the funder not to unroll mid-payment — fine while the funder is the operator's own bridge, a gate before anyone else uses it. |
 
 ## 3. Architecture
 
@@ -67,7 +67,7 @@ liquidity. Main use case: zapping from a nostr client like Amethyst.
 │  lookup_invoice / list_transactions                  │
 ├──────────────────────────────────────────────────────┤
 │  Wallet Layer   (@arkade-os/sdk)                     │
-│  atomic client (subdustd: every send and receive)    │
+│  atomic client (arkswapd: every send and receive)    │
 ├──────────────────────────────────────────────────────┤
 │  Storage Layer  (bun:sqlite + WAL)                   │
 └──────────────────────────────────────────────────────┘
@@ -82,7 +82,7 @@ liquidity. Main use case: zapping from a nostr client like Amethyst.
 
 All outbound:
 - ASP (the operator's arkd)
-- The operator's subdustd (private network)
+- The operator's arkswapd (private network)
 - Nostr relays (`wss://…`)
 
 No inbound except local HTTP on loopback.
@@ -243,11 +243,11 @@ point only adds its own bookkeeping.
    LNURL/zap flow commits its descriptionHash. A plaintext `description`
    becomes the memo when no hash is given (BOLT11 carries one or the other).
 2. `issueInvoice` — every amount: generate the preimage, POST
-   `/v2/subdust/atomic/receive/init` to subdustd with our payment hash; it
+   `/v1/swap/receive/init` to arkswapd with our payment hash; it
    mints a **hold** invoice (503 when its float cannot fund the amount — no
-   unpayable invoice is ever issued). On payment subdustd funds a shared
+   unpayable invoice is ever issued). On payment arkswapd funds a shared
    4-leaf vtxo and pre-signs the claim; we verify it and claim `a` out of
-   that output, revealing the preimage subdustd needs to settle. Atomic in
+   that output, revealing the preimage arkswapd needs to settle. Atomic in
    both directions — see [ATOMIC_SUBDUST_PLAN.md](ATOMIC_SUBDUST_PLAN.md).
    (A solver's hold invoice was the alternative above dust; it has no
    description hash, so zaps would lose their NIP-57 receipts — D10.)
@@ -256,7 +256,7 @@ point only adds its own bookkeeping.
    inflated), `fees_paid_msat` = 0 (receives are 1:1), `swap_id` NULL —
    the reconciler matches the row by payment hash.
 4. Return the invoice immediately. Settlement is asynchronous: no swap
-   event exists, so `reconcileAtomicReceives` (30s, plus subdustd ws pokes)
+   event exists, so `reconcileAtomicReceives` (30s, plus arkswapd ws pokes)
    polls `/receive/status` and drives the swap: once funded and
    pre-signed, verify → claim → settle, then row `settled` (+preimage, ours
    all along); unsettled past the BOLT11 expiry (+15 min HTLC grace) →
@@ -273,7 +273,7 @@ point only adds its own bookkeeping.
 3. Insert pending `transactions` row with `amount_msat = invoiceMsat`
    — the BOLT11 nominal, final from the start.
 4. `sendLightning` (`src/ln_send.ts`, shared with the dashboard LN rail):
-   the atomic send against subdustd, any amount: fund a shared 4-leaf
+   the atomic send against arkswapd, any amount: fund a shared 4-leaf
    vtxo whole-input (coins chosen by our exit-cost-aware selector), hand
    it a pre-signed claim it can only take by paying. A failed payment is
    unwound at once through the cooperative cancel leaf; the T refund is
@@ -282,7 +282,7 @@ point only adds its own bookkeeping.
 5. On success: `fees_paid_msat = paidMsat − invoiceMsat`, `amount_msat`
    stays the nominal, and `connections.spent_msat` gains `paidMsat` in the
    same sqlite transaction (`settleOutgoing`, `src/ln_ledger.ts`). On an
-   outcome that is not yet known (subdustd holding the presigs without
+   outcome that is not yet known (arkswapd holding the presigs without
    answering) the row **stays pending** — the money may still move — and
    the client gets INTERNAL "do not retry". The atomic reconcile settles
    it later; it runs at boot too, so a payment interrupted by a restart is
@@ -299,7 +299,7 @@ disambiguates.
 
 `transactions.amount_msat` = **the BOLT11 nominal**, both directions:
 the number payer and payee agreed on. `fees_paid_msat` = what WE paid
-to move it — subdustd's fixed share; always ours, never
+to move it — arkswapd's fixed share; always ours, never
 the payer's. Wallet movement is derived, never stored:
 
 - outgoing: debit = amount + fees (fee paid on top of the nominal)
@@ -400,7 +400,7 @@ draining funds and starting from a fresh sqlite. See §2 *Identity input*.
 Effective Ark server precedence: `data/config.json` > `bridge_server`
 row > `defaults.ts`. A `data/config.json` that pins the URL (the docker /
 regtest override) still wins over the fresh-start row; a disagreement is
-logged. Lightning is `data/config.json`-only (`lightning`: the subdustd
+logged. Lightning is `data/config.json`-only (`lightning`: the arkswapd
 URL), parsed strictly; absent, the bridge boots Ark-only and the LN
 methods refuse.
 

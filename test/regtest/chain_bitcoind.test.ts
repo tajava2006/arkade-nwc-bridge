@@ -2,17 +2,17 @@ import '../../src/polyfills'
 import { describe, expect, test } from 'bun:test'
 import { hex } from '@scure/base'
 import { EsploraProvider } from '@arkade-os/sdk'
-import { BitcoindOnchainProvider, BitcoindRpc } from '../../src/chain/bitcoind'
-import { findSpender } from '../../src/chain/spender'
+import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
+import { findSpender } from 'arkswap-core'
 
 // The two chain backends answer the same questions the same way, on the
 // regtest chain (arkade-regtest's bitcoind runs txindex=1 like production).
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/chain_bitcoind.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/chain_bitcoind.test.ts
 
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
 const BITCOIND = process.env.REGTEST_BITCOIND_URL ?? 'http://localhost:18443'
-const RUN = !!process.env.SUBDUSTD_URL // the harness is up
+const RUN = !!process.env.ARKSWAPD_URL // the harness is up
 
 describe.skipIf(!RUN)('bitcoind and esplora backends agree on regtest', () => {
   const rpc = new BitcoindRpc({ url: BITCOIND, user: 'admin1', password: '123' })

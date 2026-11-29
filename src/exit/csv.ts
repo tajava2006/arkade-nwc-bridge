@@ -5,7 +5,7 @@ import {
   type ConditionCSVMultisigTapscript,
 } from '@arkade-os/sdk'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { hashlockConditionScript } from '../atomic/script'
+import { hashlockConditionScript } from 'arkswap-core'
 
 // CSV-satisfaction judgment for a fully-unrolled vtxo. The SDK has this
 // logic inside prepareUnrollTransaction as a module-private helper

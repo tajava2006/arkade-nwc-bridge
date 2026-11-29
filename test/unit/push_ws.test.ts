@@ -100,9 +100,9 @@ function plantReceive(id: string): void {
 }
 
 describe('derivePushWsUrl', () => {
-  test('http→ws, https→wss, /v2/ws appended, garbage → undefined', () => {
-    expect(derivePushWsUrl('http://boltz:9001')).toBe('ws://boltz:9001/v2/ws')
-    expect(derivePushWsUrl('https://boltz.example/')).toBe('wss://boltz.example/v2/ws')
+  test('http→ws, https→wss, /v1/ws appended, garbage → undefined', () => {
+    expect(derivePushWsUrl('http://boltz:9001')).toBe('ws://boltz:9001/v1/ws')
+    expect(derivePushWsUrl('https://boltz.example/')).toBe('wss://boltz.example/v1/ws')
     expect(derivePushWsUrl('not a url')).toBeUndefined()
   })
 })

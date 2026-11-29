@@ -80,18 +80,18 @@ export function makeWalletStub(opts: WalletStubOptions = {}): Wallet {
 }
 
 /**
- * subdustd's /receive/init, offline: records each request body and answers
+ * arkswapd's /receive/init, offline: records each request body and answers
  * with `invoice` (default: INVOICE_2000_SAT re-hashed to the request's own
  * payment hash, so the returned invoice and the stored swap agree).
  */
-export function stubSubdustdReceive(subdustdUrl: string, invoice?: string): { bodies: Record<string, unknown>[] } {
+export function stubArkswapdReceive(arkswapdUrl: string, invoice?: string): { bodies: Record<string, unknown>[] } {
   const bodies: Record<string, unknown>[] = []
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    if (String(url) !== `${subdustdUrl}/v2/subdust/atomic/receive/init`) throw new Error(`unexpected fetch ${url}`)
+    if (String(url) !== `${arkswapdUrl}/v1/swap/receive/init`) throw new Error(`unexpected fetch ${url}`)
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>
     bodies.push(body)
     const inv = invoice ?? invoiceWithHash(String(body.paymentHash))
-    // like subdustd: the VHTLC from dust up (the bridge refuses a 4-leaf there)
+    // like arkswapd: the VHTLC from dust up (the bridge refuses a 4-leaf there)
     const script = Number(body.amount) >= 330 ? 'vhtlc' : 'atomic4'
     return new Response(JSON.stringify({ swapId: `swap-${bodies.length}`, invoice: inv, script }), { status: 201, headers: { 'content-type': 'application/json' } })
   }) as unknown as typeof fetch
@@ -204,7 +204,7 @@ export interface LightningStubOptions {
 
 /**
  * The bridge's Lightning rail plus a scripted `send` for handlers that take
- * one (pay_invoice): the real atomic send needs arkd and subdustd and runs on
+ * one (pay_invoice): the real atomic send needs arkd and arkswapd and runs on
  * regtest; this one returns or throws the way sendLightning does.
  */
 export function makeLightningStub(opts: LightningStubOptions = {}): {
@@ -223,5 +223,5 @@ export function makeLightningStub(opts: LightningStubOptions = {}): {
     const sats = decodeInvoice(invoice).amountSats ?? 0
     return { amount: sats + (opts.feeSats ?? 0), preimage: opts.preimage ?? '', txid: 'arktxid-funding', swapId: opts.swapId ?? 'atomic-swap-1' }
   }
-  return { lightning: { subdustdUrl: 'http://subdustd.invalid' }, send, paid }
+  return { lightning: { arkswapdUrl: 'http://arkswapd.invalid' }, send, paid }
 }

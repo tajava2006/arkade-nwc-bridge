@@ -9,7 +9,7 @@ export interface Config {
   network: defaults.Network
   arkServerUrl: string
   esploraUrls: readonly string[]
-  /** subdustd (data/config.json only); undefined = Ark-only. */
+  /** arkswapd (data/config.json only); undefined = Ark-only. */
   lightning?: LightningConfig
   /**
    * Replace the public bootstrap + fallback relay lists with these (a private

@@ -9,17 +9,17 @@ import { SimplePool } from 'nostr-tools/pool'
 import { finalizeEvent, getPublicKey, type NostrEvent } from 'nostr-tools/pure'
 import { decryptContent, encryptContent } from '../../src/nostr/crypto'
 
-// SM-53: the real bridge process on the regtest-solver harness, driven the way
+// SM-53: the real bridge process on the regtest-swap harness, driven the way
 // a nostr client drives it — NIP-47 over the harness relay — plus the web
 // pages SM-46 changed. Lightning comes from data/config.json's `lightning`
-// block (subdustd, every amount — D11); `nostrRelays` keeps the bridge off
+// block (arkswapd, every amount — D11); `nostrRelays` keeps the bridge off
 // every public relay.
 //
-//   eval "$(test-script/regtest-solver.sh env)" && bun test test/regtest/bridge_nwc.test.ts
+//   eval "$(test-script/regtest-swap.sh env)" && bun test test/regtest/bridge_nwc.test.ts
 
 const ARKD = process.env.REGTEST_ARKD_URL ?? 'http://localhost:7070'
 const ESPLORA = process.env.REGTEST_ESPLORA_URL ?? 'http://localhost:3000/api'
-const SUBDUSTD_URL = process.env.SUBDUSTD_URL
+const ARKSWAPD_URL = process.env.ARKSWAPD_URL
 const RELAY = process.env.REGTEST_NOSTR_RELAY ?? 'ws://localhost:7777'
 const PORT = 4300 + Math.floor(Math.random() * 600)
 const BASE = `http://127.0.0.1:${PORT}`
@@ -54,7 +54,7 @@ const payers: ChildProcess[] = []
 const peerPays = (bolt11: string) =>
   payers.push(spawn('docker', ['exec', 'lnd-peer', 'lncli', '--network=regtest', 'payinvoice', '--force', bolt11], { stdio: 'ignore' }))
 
-describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
+describe.skipIf(!ARKSWAPD_URL)('the bridge process over NWC on regtest', () => {
   let bridge: ChildProcess
   let logPath: string
   const pool = new SimplePool()
@@ -103,7 +103,7 @@ describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
         httpPort: PORT,
         dbPath: './data/bridge.sqlite',
         nostrRelays: [RELAY],
-        lightning: { subdustdUrl: SUBDUSTD_URL },
+        lightning: { arkswapdUrl: ARKSWAPD_URL },
       }),
     )
     logPath = join(runtime, 'bridge.log')
@@ -150,7 +150,7 @@ describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
     expect(r.result.methods).toEqual(expect.arrayContaining(['pay_invoice', 'make_invoice', 'lookup_invoice', 'list_transactions', 'get_balance']))
   }, 60_000)
 
-  test('pay_invoice ≥ dust (subdustd, D11): preimage of the invoice, amount = nominal, fees_paid = 0.5%', async () => {
+  test('pay_invoice ≥ dust (arkswapd, D11): preimage of the invoice, amount = nominal, fees_paid = 0.5%', async () => {
     const inv = peer('addinvoice', '--amt', '5000')
     const r = await nwc('pay_invoice', { invoice: inv.payment_request })
     expect(r.error ?? null).toBeNull() // NIP-47 answers carry error: null beside the result
@@ -161,7 +161,7 @@ describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
     expect(l.result.fees_paid).toBe(25_000)
   }, 300_000)
 
-  test('pay_invoice < dust (subdustd): a 21-sat invoice is paid atomically', async () => {
+  test('pay_invoice < dust (arkswapd): a 21-sat invoice is paid atomically', async () => {
     const inv = peer('addinvoice', '--amt', '21')
     const r = await nwc('pay_invoice', { invoice: inv.payment_request })
     expect(r.error ?? null).toBeNull() // NIP-47 answers carry error: null beside the result
@@ -183,7 +183,7 @@ describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
     await waitFor('the refund in the balance', async () => ((await nwc('get_balance')).result.balance >= before ? true : undefined))
   }, 300_000)
 
-  test('make_invoice ≥ dust (subdustd, D10): description kept, paid → settled with our preimage, no fee', async () => {
+  test('make_invoice ≥ dust (arkswapd, D10): description kept, paid → settled with our preimage, no fee', async () => {
     const r = await nwc('make_invoice', { amount: 5_000_000, description: 'tea' })
     expect(r.result).toMatchObject({ type: 'incoming', state: 'pending', amount: 5_000_000, description: 'tea' })
     expect(peer('decodepayreq', r.result.invoice)).toMatchObject({ num_satoshis: '5000', description: 'tea' })
@@ -215,7 +215,7 @@ describe.skipIf(!SUBDUSTD_URL)('the bridge process over NWC on regtest', () => {
     expect(await states({ limit: 50, unpaid: true })).toContain('outgoing:failed')
   }, 60_000)
 
-  test('web pages: the send preview prices from subdustd, /swaps lists the atomic swaps, the dashboard says no receive fee', async () => {
+  test('web pages: the send preview prices from arkswapd, /swaps lists the atomic swaps, the dashboard says no receive fee', async () => {
     const inv = peer('addinvoice', '--amt', '3000')
     const preview = await (await form('/send', { destination: inv.payment_request })).text()
     expect(preview).toContain('Lightning payment')

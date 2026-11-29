@@ -9,8 +9,8 @@ import { msatsToSats, satsToMsats } from '../lib/msat'
 import type { Connection } from '../nostr/connections'
 
 export interface MakeInvoiceDeps {
-  /** Undefined when no Lightning rails are configured (Ark-only bridge). Receives use subdustd. */
-  lightning?: Pick<LightningRails, 'subdustdUrl'>
+  /** Undefined when no Lightning rails are configured (Ark-only bridge). Receives use arkswapd. */
+  lightning?: Pick<LightningRails, 'arkswapdUrl'>
   db: Database
   conn: Connection
   eventId: string
@@ -42,18 +42,18 @@ export async function handleMakeInvoice(
   }
 
   // issueInvoice (src/ln_receive.ts) is the shared LN-receive core: an atomic
-  // receive against subdustd for every amount (D10). We return the invoice
+  // receive against arkswapd for every amount (D10). We return the invoice
   // immediately; the row stays pending until reconcileAtomicReceives flips it
   // (matched by payment hash — there is no settlement event of its own).
   if (!deps.lightning) throw new NwcError('NOT_IMPLEMENTED', 'this wallet has no Lightning rail configured')
   let issued: IssuedInvoice
   try {
     issued = await issueInvoice(
-      { wallet: deps.wallet, subdustdUrl: deps.lightning.subdustdUrl, arkServerUrl: deps.arkServerUrl, db: deps.db },
+      { wallet: deps.wallet, arkswapdUrl: deps.lightning.arkswapdUrl, arkServerUrl: deps.arkServerUrl, db: deps.db },
       { amountSats, description, descriptionHash },
     )
   } catch (err) {
-    // subdustd refuses what it cannot fund right now (503) rather than hold a
+    // arkswapd refuses what it cannot fund right now (503) rather than hold a
     // payer's HTLC it would have to cancel.
     throw new NwcError('OTHER', `cannot issue an invoice right now: ${err instanceof Error ? err.message : String(err)}`)
   }

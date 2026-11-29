@@ -1,0 +1,19 @@
+{
+  "name": "arkswapd",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Atomic Ark⇄Lightning swap provider daemon (the server side of the bridge's Lightning)",
+  "scripts": {
+    "start": "bun run main.ts",
+    "keygen": "bun run keygen.ts"
+  },
+  "dependencies": {
+    "arkswap-core": "workspace:*",
+    "@arkade-os/sdk": "0.5.11",
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
+    "@noble/curves": "2.4.0",
+    "@scure/base": "2.4.0"
+  }
+}

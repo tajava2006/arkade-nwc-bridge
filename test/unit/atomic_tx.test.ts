@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { CSVMultisigTapscript, DefaultVtxo, SingleKey, type ArkAddress } from '@arkade-os/sdk'
-import { AtomicVtxoScript } from '../../src/atomic/script'
-import { computeClaimSplit, type AtomicOutput } from '../../src/atomic/split'
+import { AtomicVtxoScript } from 'arkswap-core'
+import { computeClaimSplit, type AtomicOutput } from 'arkswap-core'
 import {
   buildClaimPair,
   decodePsbt,
@@ -9,7 +9,7 @@ import {
   presignClaim,
   verifyPresig,
   type SharedVtxo,
-} from '../../src/atomic/tx'
+} from 'arkswap-core'
 
 // Everything here is offline (buildOffchainTx + sign + verify are local); only
 // submit/finalize need arkd, which the rewritten #01 spike covers on regtest.

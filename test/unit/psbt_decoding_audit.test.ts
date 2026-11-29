@@ -8,7 +8,7 @@ import { join } from 'node:path'
 // reads; a proof decoded that way loses the taptree an exit needs. Every PSBT
 // we decode must go through the SDK's Transaction subclass.
 
-const ROOTS = ['src', 'subdustd']
+const ROOTS = ['src', 'packages']
 
 // Files allowed to import scure's own Transaction, and why. None may decode a PSBT.
 const SCURE_TRANSACTION_ALLOWED: Record<string, string> = {

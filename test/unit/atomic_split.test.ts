@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { ArkAddress } from '@arkade-os/sdk'
-import { SubdustEdgeError, computeClaimSplit } from '../../src/atomic/split'
+import { SubdustEdgeError, computeClaimSplit } from 'arkswap-core'
 
 // Fake addresses: the calculator only reads pkScript / subdustPkScript, so tag
 // each with recognizable bytes to assert which script (regular vs OP_RETURN)

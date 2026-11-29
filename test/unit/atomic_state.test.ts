@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { SwapDirection } from '../../src/atomic/params'
+import { SwapDirection } from 'arkswap-core'
 import {
   RECEIVE_STATES,
   SEND_STATES,
@@ -8,7 +8,7 @@ import {
   classifyResume,
   isTerminal,
   type AtomicSwapState,
-} from '../../src/atomic/state'
+} from 'arkswap-core'
 
 const SEND = SwapDirection.Send
 const RECEIVE = SwapDirection.Receive

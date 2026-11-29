@@ -96,7 +96,7 @@ import {
   classifyDestination,
   classifyVtxos,
   lightningPreview,
-  subdustdFeePercent,
+  arkswapdFeePercent,
   type LnPreview,
   offboardDustChange,
   offboardFeeSat,
@@ -1036,7 +1036,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
         },
       },
       // Manual refund of an atomic send whose T has passed (refund leaf,
-      // F+server — subdustd not involved). PRG: redirect back with the outcome
+      // F+server — arkswapd not involved). PRG: redirect back with the outcome
       // so a reload can't re-fire the spend.
       '/swaps/refund': {
         POST: async (req) => {
@@ -1613,16 +1613,16 @@ export function startWebServer(deps: WebServerDeps): WebServer {
 
 /**
  * The /send confirm breakdown for a bolt11: decoded, then priced with
- * subdustd's fee rule (exact — it fronts the routing). A string is the
+ * arkswapd's fee rule (exact — it fronts the routing). A string is the
  * user-facing refusal.
  */
 async function previewInvoice(ready: { lightning?: LightningRails }, invoice: string): Promise<LnPreview | string> {
   if (!ready.lightning) return 'this wallet has no Lightning rail configured'
   let feePercent: number
   try {
-    feePercent = await subdustdFeePercent(ready.lightning.subdustdUrl)
+    feePercent = await arkswapdFeePercent(ready.lightning.arkswapdUrl)
   } catch (err) {
-    return `subdustd did not answer its fee rule: ${(err instanceof Error ? err.message : String(err))}`
+    return `arkswapd did not answer its fee rule: ${(err instanceof Error ? err.message : String(err))}`
   }
   let preview: LnPreview
   try {
@@ -1642,5 +1642,5 @@ function lnFeeRows(p: LnPreview): Array<{ label: string; value: string }> {
 }
 
 function lnRailNote(_p: LnPreview): string {
-  return "Paid through subdustd's atomic swap: the total above leaves your wallet and subdustd pays the Lightning routing. The swap spends whole coins worth at least the total plus dust, and the excess comes straight back as one coin. If the payment fails, the funds come back."
+  return "Paid through arkswapd's atomic swap: the total above leaves your wallet and arkswapd pays the Lightning routing. The swap spends whole coins worth at least the total plus dust, and the excess comes straight back as one coin. If the payment fails, the funds come back."
 }
