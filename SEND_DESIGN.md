@@ -23,10 +23,9 @@ cross-refs the ASP-side `FEE_MODEL.md`.
   detected-route display, fee/amount preview, confirm, and an async result
   state (LN can take minutes). Add `'send'` to the `Nav` union in
   [`layout.ts`](src/web/views/layout.ts) and one route.
-- **Loopback-only, single operator.** This is an operator tool, not the consumer
-  payment app. Keep it functional, not polished — the polished versions of these
-  flows belong in the separate payment app (差별화 자리 #1/#3). Don't over-invest
-  in bridge UI.
+- **Loopback-only, single user.** The bridge is the wallet its owner uses — one
+  person, on their own machine (a separate consumer app was once planned; the
+  bridge became it). Keep it functional, not polished; don't over-invest in UI.
 - **One Lightning core.** The send tab calls `sendLightning`
   ([`ln_send.ts`](src/ln_send.ts)), the same core NWC `pay_invoice` uses,
   against `lightning.arkswapdUrl` from `data/config.json`.
