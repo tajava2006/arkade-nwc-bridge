@@ -22,7 +22,6 @@ import {
   presignCancel,
   presignClaim,
   refundSpend,
-  selectWithinDepthCap,
   sendFundingMinLifeSecs,
   serverUnrollScript,
   unrollDeadline,
@@ -285,17 +284,15 @@ export async function atomicSubdustSend(
     : { dust, refundLocktime: T, marginSecs: FUNDING_MARGIN_SECS }
   const eligible = ownVtxos.filter((v) => isEligibleFundingInput(v, eligibility).eligible)
   const selectOpts = { target: a + fee, changeDust: dust, exitCostOf: makeExitCostOracle(deps.db) }
-  const funding = vhtlc
-    ? await selectWithinDepthCap(eligible, (pool) => selectSpendInputs(pool, selectOpts), indexer, policy.maxChainDepth)
-    : selectSpendInputs(eligible, selectOpts)
+  // No depth cap (maxChainDepth): the exit-cost oracle already takes the
+  // shallowest coins first; a deeper one only makes the on-chain fallback best-effort.
+  const funding = selectSpendInputs(eligible, selectOpts)
   if (funding.length === 0) {
-    const life = vhtlc
-      ? `batch life ≥ ${Math.ceil(vhtlcLife / 3600)}h, unroll depth ≤ ${policy.maxChainDepth}`
-      : `batch expiry past T+${FUNDING_MARGIN_SECS}s`
+    const life = vhtlc ? `batch life ≥ ${Math.ceil(vhtlcLife / 3600)}h` : `batch expiry past T+${FUNDING_MARGIN_SECS}s`
     throw new AtomicInsufficientFunds(
       `atomic send needs eligible vtxos (regular, spendable, ${life}) summing to exactly ` +
         `${a + fee} or to at least ${a + fee + dust} sats — a change of 1–${dust - 1} would be stranded as sub-dust; ` +
-        `sub-dust/swept funds and soon-expiring or deep-chained vtxos don't qualify — a Refresh renews them`,
+        `sub-dust/swept funds and soon-expiring vtxos don't qualify — a Refresh renews them`,
     )
   }
 

@@ -21,7 +21,16 @@ export interface VhtlcPolicy {
   exitDelaySecs: number
   /** K — blocks a broadcast transaction may need to confirm, fee bumps included. */
   confirmBlocks: number
-  /** N — deepest ancestry (unroll levels) a funding coin may have; deeper coins are refreshed first. */
+  /**
+   * N — the ancestry depth (unroll levels) the timing budgets for: U = an
+   * unroll of a coin this deep, and every window that must outlast an unroll
+   * counts U. NOT enforced (2026-11-29, ledger F42): a deeper coin still
+   * funds — chains grow two levels per offchain spend and only a refresh
+   * resets them, so a cap failed sends between refreshes. For a coin deeper
+   * than N the on-chain fallback is best-effort (its unroll may not finish
+   * inside the windows); CSV races are unaffected, they start at the VHTLC's
+   * own confirmation. Raising N widens every window instead.
+   */
   maxChainDepth: number
   /** Blocks one unroll level may take (TRUC allows one unconfirmed level per block; ×2 for congestion). */
   unrollBlocksPerLevel: number
@@ -254,13 +263,14 @@ export function checkSendOffer(
  * The user checks a funded receive VHTLC before revealing the preimage — the
  * claim shows it to the arkd operator, who is also subdustd. Refuse unless the
  * on-chain claim can still beat T (R1), the batch can't expire under an unroll
- * (R2), the user's leaf matures first (C1/R5), and the unroll is bounded (U).
+ * (R2), and the user's leaf matures first (C1/R5). The VHTLC's depth is not
+ * checked (maxChainDepth).
  * Refusing costs nothing: no preimage out, the HTLC times out, the payer is refunded.
  */
 export function checkReceiveBeforeClaim(
   p: VhtlcPolicy,
   o: OfferedVhtlc,
-  a: { nowSecs: number; batchExpirySecs: number; vhtlcDepth: number },
+  a: { nowSecs: number; batchExpirySecs: number },
 ): string[] {
   const out = csvProblems(p, o)
   if (o.refundNoReceiverDelaySecs < o.claimDelaySecs + slow(p, p.confirmBlocks))
@@ -271,13 +281,8 @@ export function checkReceiveBeforeClaim(
   const needLife = slow(p, p.detectBlocks + unrollBlocks(p) + p.confirmBlocks)
   if (a.batchExpirySecs - a.nowSecs < needLife)
     out.push(`batch expires in ${a.batchExpirySecs - a.nowSecs}s; an unroll needs ${needLife}s`)
-  if (a.vhtlcDepth > p.maxChainDepth + VHTLC_DEPTH_OVER_INPUTS)
-    out.push(`VHTLC is ${a.vhtlcDepth} levels deep (cap ${p.maxChainDepth + VHTLC_DEPTH_OVER_INPUTS}) — its unroll isn't bounded`)
   return out
 }
-
-/** A funding coin may back a VHTLC: shallow enough that the unroll is bounded. */
-export const withinDepthCap = (p: VhtlcPolicy, depth: number): boolean => depth <= p.maxChainDepth
 
 const seconds = (s: number): RelativeTimelock => ({ type: 'seconds', value: BigInt(s) })
 

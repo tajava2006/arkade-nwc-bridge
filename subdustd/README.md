@@ -11,7 +11,9 @@ amount (`usesVhtlc`):
   preimage after d_c, the sender takes it back alone after d_s > d_c — so
   neither side can keep both the payment and the coin, and an operator that
   censors one side's offchain spend doesn't win either. Each side checks the
-  other's timeouts and the funding coin's unroll depth before it commits.
+  other's timeouts before it commits. The windows budget for an unroll of up to
+  20 levels; a deeper funding coin is still used, and its on-chain fallback is
+  then best-effort (no depth cap — a cap failed swaps between refreshes).
 - **below dust: the 4-leaf shared vtxo** of `ATOMIC_SUBDUST_PLAN.md`, presigned
   claim/cancel pairs and a split delta (a VHTLC output below dust can't exist).
   Its claimer has no unilateral path: a funder who unrolls mid-payment keeps

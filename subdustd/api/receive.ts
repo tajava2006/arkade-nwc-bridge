@@ -15,7 +15,6 @@ import {
   receiveTimeouts,
   refundSpend,
   selectFundingInputs,
-  selectWithinDepthCap,
   SwapDirection,
   usesVhtlc,
   type AtomicOutput,
@@ -112,8 +111,8 @@ export class ReceiveService {
 
   /**
    * A VHTLC receive's coins: exactly `amount` out (change 0 or ≥ dust), from
-   * coins whose batch outlives T by an unroll (R2) and whose unroll depth is
-   * capped (U) — the user checks both before claiming, and would refuse.
+   * coins whose batch outlives T by an unroll (R2) — the user checks that before
+   * claiming, and would refuse. Depth is not capped (maxChainDepth).
    */
   private async vhtlcFundingFor(amount: number, refundLocktime: number) {
     const { signer } = this.d
@@ -122,18 +121,13 @@ export class ReceiveService {
     const args = { dust, refundLocktime: BigInt(refundLocktime), marginSecs: receiveFundingMarginSecs(p) }
     const own = await signer.ownVtxos()
     const eligible = own.filter((v) => isEligibleFundingInput(v, args).eligible)
-    const picked = await selectWithinDepthCap(
-      eligible,
-      (pool) => selectSpendInputs(pool, { target: amount, changeDust: dust, exitCostOf: () => 0 }),
-      signer.indexer,
-      p.maxChainDepth,
-    )
+    const picked = selectSpendInputs(eligible, { target: amount, changeDust: dust, exitCostOf: () => 0 })
     if (picked.length > 0) return picked
     if (own.length === 0) throw new NoFunding('the subdustd float holds no vtxo — top up the address logged at boot')
     const reasons = [...new Set(own.map((v) => isEligibleFundingInput(v, args).reason ?? 'eligible'))]
     throw new NoFunding(
-      `no float coins fund ${amount} sats here: they must outlive T by ${args.marginSecs}s, be at most ${p.maxChainDepth} ` +
-        `levels deep, and total exactly ${amount} or at least ${amount + dust}. Per-vtxo: ${reasons.join(' | ')}`,
+      `no float coins fund ${amount} sats here: they must outlive T by ${args.marginSecs}s ` +
+        `and total exactly ${amount} or at least ${amount + dust}. Per-vtxo: ${reasons.join(' | ')}`,
     )
   }
 

@@ -130,7 +130,7 @@ describe('receive timeouts (sender = subdustd, receiver = user)', () => {
 
 describe('checkReceiveBeforeClaim — the user vets a funded receive before showing the preimage', () => {
   const own = receiveTimeouts(p, NOW, 0)
-  const fresh = { nowSecs: NOW, batchExpirySecs: own.refundLocktime + receiveFundingMarginSecs(p), vhtlcDepth: 3 }
+  const fresh = { nowSecs: NOW, batchExpirySecs: own.refundLocktime + receiveFundingMarginSecs(p) }
 
   test('subdustd’s own terms on a coin it may fund from pass', () => expect(checkReceiveBeforeClaim(p, own, fresh)).toEqual([]))
 
@@ -148,9 +148,8 @@ describe('checkReceiveBeforeClaim — the user vets a funded receive before show
     expect(checkReceiveBeforeClaim(p, { ...own, refundNoReceiverDelaySecs: own.claimDelaySecs }, fresh).join()).toContain('doesn')
   })
 
-  test('an unbounded unroll (too deep) → no claim', () => {
-    expect(checkReceiveBeforeClaim(p, own, { ...fresh, vhtlcDepth: p.maxChainDepth + 3 }).join()).toContain('levels deep')
-  })
+  // F42: depth is a timing budget, not a gate — a deep VHTLC is claimed (its on-chain fallback best-effort)
+  test('depth is not checked', () => expect(checkReceiveBeforeClaim(p, own, fresh)).toEqual([]))
 
   test('a leaf arkd won’t spend → no claim (the attempt alone would show the preimage)', () => {
     expect(checkReceiveBeforeClaim(p, { ...own, refundDelaySecs: E - CSV_UNIT_SECS }, fresh).join()).toContain('below arkd')

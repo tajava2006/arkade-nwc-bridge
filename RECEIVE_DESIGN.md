@@ -153,7 +153,7 @@ the SDK VHTLC with the bridge as receiver. Before the claim shows the preimage,
 `checkReceiveBeforeClaim` holds subdustd's offer to the timing inequalities
 (R1: an on-chain claim can still beat T; R2: the funding batch outlives an
 unroll; R4: the hold invoice's CLTV outlasts T and subdustd's refund; C1/R5:
-our leaf matures first; the unroll-depth cap) — failing any, we never claim, no
+our leaf matures first; depth is a timing budget, not checked) — failing any, we never claim, no
 preimage leaves, and the payer's HTLC times out back to them. The VHTLC is
 vaulted before the claim. If the claim doesn't land — the VHTLC unrolled, or
 arkd refusing it up to the R1 deadline — the exit engine claims on chain with
