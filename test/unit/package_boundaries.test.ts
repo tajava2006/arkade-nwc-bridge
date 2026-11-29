@@ -30,3 +30,22 @@ describe('workspace packages stand alone', () => {
     })
   }
 })
+
+// Both images install from bun.lock, which lists every workspace: a Dockerfile
+// that copies only the root manifest fails `bun install --frozen-lockfile`
+// ("workspace … listed in bun.lock but not on disk") — the bridge image did,
+// on the first deploy after the split (2026-11-29). The regtest harness runs
+// the bridge from the checkout, so only an image build would have shown it.
+describe('every image installs with all workspace manifests', () => {
+  const workspaces = readdirSync('packages').filter((d) => statSync(join('packages', d)).isDirectory())
+  for (const dockerfile of ['Dockerfile', 'packages/arkswapd/Dockerfile']) {
+    test(dockerfile, () => {
+      const text = readFileSync(dockerfile, 'utf8')
+      expect(workspaces.filter((w) => !text.includes(`COPY packages/${w}/package.json`))).toEqual([])
+    })
+  }
+  test('the bridge image carries arkswap-core, which it imports at runtime', () => {
+    expect(readFileSync('Dockerfile', 'utf8')).toContain('COPY packages/arkswap-core ./packages/arkswap-core')
+  })
+})
+
