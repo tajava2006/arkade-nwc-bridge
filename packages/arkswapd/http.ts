@@ -8,10 +8,22 @@ import type { PushHub } from './push.ts'
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 
+/**
+ * What a wallet checks before it pairs with us (the bridge's /setup): our
+ * network and the Ark server we swap on, named by its signer key — URLs can't
+ * be compared (ours is often an in-network address). A swap on a different Ark
+ * server than the wallet's can't be seen by us, so its funding would sit until T.
+ */
+export interface SwapInfo {
+  network: string
+  arkSignerPubkey: string
+}
+
 export interface Api {
   send?: SendService
   receive?: ReceiveService
   push?: PushHub
+  info?: () => Promise<SwapInfo>
 }
 
 const PREFIX = '/v1/swap'
@@ -48,6 +60,8 @@ export const startHttp = (config: ArkswapdConfig, log: Logger, api?: Api) => {
   const routes: Record<string, Record<string, (req: Request) => Response | Promise<Response>>> = {
     '/healthz': { GET: () => json({ ok: true }) },
   }
+  const info = api?.info
+  if (info) routes[`${PREFIX}/info`] = { GET: handle(log, () => info()) }
   const send = api?.send
   if (send) {
     routes[`${PREFIX}/send/init`] = { POST: handle(log, async (r) => send.init(await body(r))) }

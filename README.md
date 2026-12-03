@@ -84,9 +84,10 @@ The server choice is **fresh-start only**: there is no multi-server
 wallet, so it locks once the account exists. To move to a different
 Ark server you drain the funds and start over from a fresh sqlite.
 
-No `.env` file, no env vars to set. The Ark server is picked at
-`/setup` (pre-filled with the operator's); Lightning is configured in
-`data/config.json` (below) — without it the bridge runs Ark-only. Other static
+No `.env` file, no env vars to set. The Ark server and its Lightning swap
+server (arkswapd) are picked together at `/setup` — the operator's pair by
+default, or another operator's; setup checks that the arkswapd swaps on that
+Ark server. `data/config.json` (below) can pin both instead. Other static
 defaults (network, bind address, port, db path, plus the bootstrap
 relay list and the
 pubkey whose [NIP-65 outbox](https://github.com/nostr-protocol/nips/blob/master/65.md)
@@ -132,12 +133,15 @@ boot**:
 // ./bridge-data/config.json
 {
   "arkServerUrl": "http://arkd:7070",
+  "lightning": { "arkswapdUrl": "http://arkswapd:9010" },
   "httpBind": "0.0.0.0"
 }
 ```
 
 Any field of `Config` (`network`, `arkServerUrl`, `esploraUrls`,
-`httpBind`, `httpPort`, `dbPath`) can be overridden; `nostrRelays`
+`httpBind`, `httpPort`, `dbPath`) can be overridden. Pinning `arkServerUrl`
+pins Lightning with it — the `lightning` block, or Ark-only without one;
+`nostrRelays`
 replaces the public bootstrap/fallback relay lists (a private relay, or
 regtest — the bridge then opens no other relay);
 missing fields fall through to the static defaults in
@@ -152,12 +156,14 @@ The default points at the author's Ark server — that's the whole reason
 edit. The same `config.json` override retargets it, but a few things are
 worth knowing first:
 
-- **Lightning comes with the Ark server, not on its own.** The swap
-  services keep their Ark-side liquidity on one Ark server, so they can
-  only swap for that server. Lightning is the `lightning` block in
-  `config.json` — `arkswapdUrl`, from the operator of that Ark server; the
-  block is parsed strictly and a malformed one refuses boot. Without it the
-  bridge runs Ark-only.
+- **Lightning comes with the Ark server, not on its own.** arkswapd keeps
+  its Ark-side liquidity on one Ark server, so it can only swap for that
+  server. `/setup`'s custom option takes both URLs and refuses a pair that
+  doesn't match (arkswapd names its Ark server by the signer key at
+  `/v1/swap/info`). In `config.json`, pinning `arkServerUrl` pins Lightning
+  with it: the `lightning` block (`arkswapdUrl`, from the operator of that
+  Ark server), parsed strictly — a malformed one refuses boot. Pinned without
+  it, the bridge runs Ark-only.
 - **Only on a fresh start.** VTXOs exist on one Ark server and mean
   nothing on another, and the unilateral-exit proof vault mirrors the
   tree of the server it synced from — stale proofs don't merely go

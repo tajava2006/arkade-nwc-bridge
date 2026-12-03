@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { nip19 } from 'nostr-tools'
 import type { Config } from '../../src/config'
+import { ARK_SERVER_URL, ARKSWAPD_URL } from '../../src/defaults'
+import type { ServerSet } from '../../src/server_config'
 import { createAccount } from '../../src/account'
 import { startWebServer, type AppStateRef, type WebServer } from '../../src/web/server'
 import type { NostrService } from '../../src/nostr/service'
@@ -462,6 +464,7 @@ describe('web server — setup mode', () => {
     expect(res.status).toBe(200)
     const body = await res.text()
     expect(body).toContain('Ark server URL')
+    expect(body).toContain('Lightning swap server (arkswapd) URL')
     expect(body).not.toContain('Boltz')
     expect(body).toContain('Generate new nsec')
   })
@@ -580,6 +583,59 @@ describe('web server — setup validation & rollback', () => {
       await web.stop()
       temp.cleanup()
     }
+  })
+})
+
+// The Ark server and its arkswapd are chosen, validated and stored as a pair.
+describe('web server — setup server pair', () => {
+  const run = async (fields: Record<string, string>) => {
+    const temp = openTempDb()
+    const state: AppStateRef = { current: { mode: 'setup' } }
+    const validated: ServerSet[] = []
+    const web = startWebServer({
+      cfg: CFG,
+      db: temp.db,
+      state,
+      sseHub: new SseHub(),
+      outbox: STUB_OUTBOX,
+      validateServer: async (set) => {
+        validated.push(set)
+        return { ok: false, reason: 'stop before bring-up' }
+      },
+      bootReady: async () => {
+        throw new Error('bootReady must not run when validation fails')
+      },
+    })
+    try {
+      const form = new FormData()
+      form.set('mode', 'generate')
+      for (const [k, v] of Object.entries(fields)) form.set(k, v)
+      const res = await fetch(`${web.url}/setup`, { method: 'POST', body: form })
+      const servers = temp.db.query<{ c: number }, []>('SELECT COUNT(*) AS c FROM bridge_server').get()
+      return { status: res.status, body: await res.text(), validated, rows: servers?.c }
+    } finally {
+      await web.stop()
+      temp.cleanup()
+    }
+  }
+
+  test("the operator's choice validates the operator's Ark server with its arkswapd", async () => {
+    const r = await run({ server_choice: 'hoppe' })
+    expect(r.validated).toEqual([{ arkServerUrl: ARK_SERVER_URL, arkswapdUrl: ARKSWAPD_URL }])
+  })
+
+  test('a custom pair is validated as typed (trailing slash trimmed)', async () => {
+    const r = await run({ server_choice: 'custom', ark_url: 'https://ark.x/', arkswapd_url: 'https://swap.x/' })
+    expect(r.validated).toEqual([{ arkServerUrl: 'https://ark.x', arkswapdUrl: 'https://swap.x' }])
+  })
+
+  test('a custom Ark server without its arkswapd is refused before validation; nothing persisted', async () => {
+    const r = await run({ server_choice: 'custom', ark_url: 'https://ark.x' })
+    expect(r.status).toBe(400)
+    expect(r.body).toContain('Enter both URLs')
+    expect(r.body).toContain('https://ark.x') // the typed URL survives the re-render
+    expect(r.validated).toEqual([])
+    expect(r.rows).toBe(0)
   })
 })
 

@@ -49,19 +49,20 @@ if (!row) {
 
 const cfg = loadConfig()
 const servers = resolveServerSet(db)
-if (!cfg.lightning) {
-  console.error('no lightning block in data/config.json — this bridge is Ark-only')
+const arkswapdUrl = servers.arkswapdUrl
+if (!arkswapdUrl) {
+  console.error('no arkswapd for this Ark server — this bridge is Ark-only')
   process.exit(1)
 }
 console.log(`ark      : ${servers.arkServerUrl}`)
-console.log(`arkswapd : ${cfg.lightning.arkswapdUrl}`)
+console.log(`arkswapd : ${arkswapdUrl}`)
 console.log(`amount   : ${sats} sats\n`)
 
 const { wallet } = await initArkWallet({ ...cfg, ...servers }, hexToBytes(row.nsec_hex))
 
 try {
   const issued = await issueInvoice(
-    { wallet, db, arkswapdUrl: cfg.lightning.arkswapdUrl, arkServerUrl: servers.arkServerUrl },
+    { wallet, db, arkswapdUrl, arkServerUrl: servers.arkServerUrl },
     { amountSats: sats, description: 'bridge receive probe' },
   )
   console.log(`OK   swap=${issued.swapId}`)

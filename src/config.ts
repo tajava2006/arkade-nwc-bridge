@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import * as defaults from './defaults'
-import { parseLightningConfig, type LightningConfig } from './lightning_config'
+import { parseLightningConfig } from './lightning_config'
 
 export type { Network } from './defaults'
 
@@ -9,8 +9,6 @@ export interface Config {
   network: defaults.Network
   arkServerUrl: string
   esploraUrls: readonly string[]
-  /** arkswapd (data/config.json only); undefined = Ark-only. */
-  lightning?: LightningConfig
   /**
    * Replace the public bootstrap + fallback relay lists with these (a private
    * relay deployment, or regtest). The bridge then opens no other relay.
@@ -48,8 +46,6 @@ export function loadConfig(): Config {
       overrides.esploraUrls && overrides.esploraUrls.length > 0
         ? overrides.esploraUrls
         : defaults.ESPLORA_URLS,
-    // Throws on a malformed block — boot must not guess at payment endpoints.
-    lightning: parseLightningConfig((overrides as { lightning?: unknown }).lightning),
     nostrRelays: overrides.nostrRelays && overrides.nostrRelays.length > 0 ? overrides.nostrRelays : undefined,
     httpBind: overrides.httpBind ?? defaults.HTTP_BIND,
     httpPort: overrides.httpPort ?? defaults.HTTP_PORT,
@@ -61,15 +57,23 @@ export function loadConfig(): Config {
   }
 }
 
+/** The server set as data/config.json pins it: either field undefined when not pinned. */
+export interface ServerOverrides {
+  arkServerUrl?: string
+  /** From the `lightning` block (src/lightning_config.ts). */
+  arkswapdUrl?: string
+}
+
 /**
- * The Ark server set by data/config.json only (undefined when the file is
- * absent or doesn't pin it). Kept separate from loadConfig so
+ * The server set by data/config.json only. Kept separate from loadConfig so
  * resolveServerSet (src/server_config.ts) can layer it over the fresh-start
- * row: config.json > row > defaults.ts.
+ * row: config.json > row > defaults.ts. Throws on a malformed `lightning`
+ * block — boot must not guess at payment endpoints.
  */
-export function readServerOverrides(): { arkServerUrl?: string } {
+export function readServerOverrides(): ServerOverrides {
   const { overrides } = readOverrides()
-  return { arkServerUrl: overrides.arkServerUrl }
+  const lightning = parseLightningConfig((overrides as { lightning?: unknown }).lightning)
+  return { arkServerUrl: overrides.arkServerUrl, arkswapdUrl: lightning?.arkswapdUrl }
 }
 
 function readOverrides(): { overrides: Partial<Config>; baseDir: string } {

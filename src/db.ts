@@ -431,6 +431,14 @@ const MIGRATIONS: readonly Migration[] = [
     // 4-leaf columns already do for the refund path.
     sql: `ALTER TABLE atomic_swaps ADD COLUMN vhtlc TEXT;`,
   },
+  {
+    version: 7,
+    description: 'the Lightning swap server (arkswapd) chosen at /setup with the Ark server',
+    // NULL on a row written before this: resolveServerSet pairs the operator's
+    // Ark server with the operator's arkswapd and leaves any other Ark server
+    // Ark-only (such a row had no way to name its swap server).
+    sql: `ALTER TABLE bridge_server ADD COLUMN arkswapd_url TEXT;`,
+  },
 ]
 
 export function openDatabase(path: string): Database {

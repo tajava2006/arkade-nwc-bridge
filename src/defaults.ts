@@ -18,6 +18,11 @@ export const NETWORK: Network = 'bitcoin'
 
 export const ARK_SERVER_URL = 'https://ark.hoppe-relay.it.com'
 
+// The same operator's Lightning swap server (packages/arkswapd). A pair with
+// ARK_SERVER_URL: it swaps on that Ark server only, so it is the default only
+// when the Ark server is too (src/server_config.ts).
+export const ARKSWAPD_URL = 'https://swap.hoppe-relay.it.com'
+
 // Esplora endpoints, priority-ordered — the wallet's onchain view and the
 // unilateral-exit path's only onchain dependency (docs/archive/EXIT_PLAN.md). Pinned here
 // instead of letting the SDK derive its default from ASP info: the exit path

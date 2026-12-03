@@ -65,6 +65,7 @@ async function main(): Promise<void> {
   // overrides a disagreeing row is warned inside resolveServerSet.
   const bootServer = resolveServerSet(db)
   console.log(`  ark server     ${bootServer.arkServerUrl}`)
+  console.log(`  arkswapd       ${bootServer.arkswapdUrl ?? 'none — Ark-only'}`)
 
   const appState: AppStateRef = { current: { mode: 'setup' } }
   const sseHub = new SseHub()
@@ -272,10 +273,10 @@ async function main(): Promise<void> {
   // handler (after the user submits /setup). Same path either way; mutates
   // appState in place so the web server's open closures see the new mode.
   const bootReady = async (privateKey: Uint8Array): Promise<void> => {
-    // The Ark server for THIS bring-up comes from the fresh-start row, resolved here
-    // (not at process start): the row doesn't exist until /setup writes it, and
-    // this runs on both boot paths. Precedence config.json > row > defaults
-    // (src/server_config.ts). network/esplora/http stay from the process cfg.
+    // The Ark server + arkswapd for THIS bring-up come from the fresh-start row,
+    // resolved here (not at process start): the row doesn't exist until /setup
+    // writes it, and this runs on both boot paths. Precedence config.json > row >
+    // defaults (src/server_config.ts). network/esplora/http stay from the process cfg.
     const server = resolveServerSet(db)
     const bootCfg = { ...cfg, arkServerUrl: server.arkServerUrl }
 
@@ -310,13 +311,13 @@ async function main(): Promise<void> {
       // Stateless REST; the wallet keeps its own internal one for signing.
       const arkProvider = new RestArkProvider(bootCfg.arkServerUrl)
 
-      // Lightning: arkswapd, every amount both ways (D11), from data/config.json's
-      // `lightning` block. Absent → Ark-only: NWC LN methods refuse rather than
-      // reach anything else.
+      // Lightning: arkswapd, every amount both ways (D11), paired with the Ark
+      // server (src/server_config.ts). None → Ark-only: NWC LN methods refuse
+      // rather than reach anything else.
       let lightning: LightningRails | undefined
-      if (bootCfg.lightning) {
-        lightning = { arkswapdUrl: bootCfg.lightning.arkswapdUrl }
-        console.log(`  lightning      arkswapd ${bootCfg.lightning.arkswapdUrl}`)
+      if (server.arkswapdUrl) {
+        lightning = { arkswapdUrl: server.arkswapdUrl }
+        console.log(`  lightning      arkswapd ${server.arkswapdUrl}`)
       } else {
         console.log('  lightning      not configured — Ark-only')
       }
