@@ -2,7 +2,7 @@ import 'arkswap-core/polyfills'
 import { hex } from '@scure/base'
 import { ReceiveService } from './api/receive.ts'
 import { SendService } from './api/send.ts'
-import { SwapLocks } from './api/http_error.ts'
+import { HttpError, SwapLocks } from './api/http_error.ts'
 import { KeyFileError, loadKeyFile } from './ark/key.ts'
 import { arkdNetworkMismatch, ArkSigner } from './ark/signer.ts'
 import { checkConfigFiles, ConfigError, loadConfig, type ArkswapdConfig } from './config.ts'
@@ -85,7 +85,14 @@ const emit = (swapId: string, state: string) => {
 const send = new SendService({ store, signer, lnd, knobs: config.swap, log, locks, emit })
 const floatLock = new FloatLock()
 const receive = new ReceiveService({ store, signer, lnd, knobs: config.swap, log, locks, emit, floatLock })
-const server = startHttp(config, log, { send, receive, push })
+const info = async () => {
+  try {
+    return { network: config.network, arkSignerPubkey: (await signer.getInfo()).signerPubkey }
+  } catch (e) {
+    throw new HttpError(503, `arkd unreachable: ${(e as Error).message}`)
+  }
+}
+const server = startHttp(config, log, { send, receive, push, info })
 // Renew a float coin while it can still fund a VHTLC receive with room to
 // spare (floatRenewThresholdSecs): under that life it funds nothing ≥ 330, and
 // a float whose coins share a batch would refuse every such receive at once.

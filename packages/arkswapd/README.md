@@ -21,7 +21,7 @@ so the two ends cannot drift. Two scripts, picked by amount (`usesVhtlc`):
   Its claimer has no unilateral path: a funder who unrolls mid-payment keeps
   up to `a` — less than dust, and less than the unroll's own CPFPs.
 
-Its REST API is `/v1/swap/{send,receive}/…` plus the `/v1/ws` push channel
+Its REST API is `/v1/swap/{send,receive}/…` and `/v1/swap/info`, plus the `/v1/ws` push channel
 (until 2026-11-29 `/v2/subdust/atomic/…` and `/v2/ws`, the Boltz fork's
 paths). arkswapd imports nothing from the bridge — only `arkswap-core` (a
 unit test holds that line: its image carries `packages/` alone).
@@ -40,6 +40,23 @@ in that same file.
 `/healthz` is liveness only. An unreachable LND or arkd refuses new swaps on
 the paths that need them; it does not restart the process, which still has
 old swaps to settle and refund.
+
+The API carries no authentication, and doesn't need it to be served in public:
+every call that moves money is gated by the protocol, not by who asks — `fund`
+pays only against a verified funding on arkd, `cancel` needs the funder's
+presigs and a dead payment, `settle` needs the preimage (and only settles our
+own hold invoice), and receive funds only once a real HTLC is held. A shared
+secret would be no gate anyway: a wallet's default URL is public code. What a
+public deployment does need is a reverse proxy with per-IP rate limits — `init`
+costs LND work for free (a receive holds an invoice subscription for the whole
+window). The operator API (below) is a separate listener on the container's
+127.0.0.1, never reachable through the API port.
+
+`GET /v1/swap/info` → `{network, arkSignerPubkey}`: the Ark server this
+arkswapd swaps on, named by arkd's signer key (503 while arkd is unreachable).
+A wallet pairs on it — the bridge's `/setup` refuses an arkswapd whose key
+isn't its Ark server's, since a swap funded on another Ark server is invisible
+here and waits for its refund.
 
 ## Send API (ARK → LN)
 

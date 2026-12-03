@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { openTempDb, type TempDb } from '../helpers/db'
-import { ARK_SERVER_URL } from '../../src/defaults'
-import { getServerRow, setServerRow, clearServerRow, resolveServerSet } from '../../src/server_config'
+import { ARK_SERVER_URL, ARKSWAPD_URL } from '../../src/defaults'
+import {
+  checkSwapPairing,
+  clearServerRow,
+  effectiveServerSet,
+  getServerRow,
+  resolveServerSet,
+  setServerRow,
+} from '../../src/server_config'
 
 describe('server_config: bridge_server single row', () => {
   let temp: TempDb
@@ -45,6 +52,11 @@ describe('server_config: bridge_server single row', () => {
     ).toThrow()
   })
 
+  test('the arkswapd travels in the row (v7) and reads back', () => {
+    setServerRow(temp.db, { arkServerUrl: 'https://ark.a', arkswapdUrl: 'https://swap.a' })
+    expect(getServerRow(temp.db)).toEqual({ arkServerUrl: 'https://ark.a', arkswapdUrl: 'https://swap.a' })
+  })
+
   test('clearServerRow removes the row', () => {
     setServerRow(temp.db, { arkServerUrl: 'https://ark.a' })
     clearServerRow(temp.db)
@@ -61,17 +73,110 @@ describe('server_config: resolveServerSet precedence (config.json > row > defaul
     temp.cleanup()
   })
 
-  test('no row, no override → defaults', () => {
-    expect(resolveServerSet(temp.db, {})).toEqual({ arkServerUrl: ARK_SERVER_URL })
+  test('no row, no override → the operator pair', () => {
+    expect(resolveServerSet(temp.db, {})).toEqual({ arkServerUrl: ARK_SERVER_URL, arkswapdUrl: ARKSWAPD_URL })
   })
 
-  test('row, no override → row', () => {
-    setServerRow(temp.db, { arkServerUrl: 'https://ark.row' })
-    expect(resolveServerSet(temp.db, {})).toEqual({ arkServerUrl: 'https://ark.row' })
+  test('row with its arkswapd, no override → row', () => {
+    setServerRow(temp.db, { arkServerUrl: 'https://ark.row', arkswapdUrl: 'https://swap.row' })
+    expect(resolveServerSet(temp.db, {})).toEqual({ arkServerUrl: 'https://ark.row', arkswapdUrl: 'https://swap.row' })
   })
 
-  test('override wins over the row', () => {
-    setServerRow(temp.db, { arkServerUrl: 'https://ark.row' })
-    expect(resolveServerSet(temp.db, { arkServerUrl: 'https://ark.cfg' })).toEqual({ arkServerUrl: 'https://ark.cfg' })
+  test('a config.json Ark server wins over the row, and takes Lightning with it', () => {
+    setServerRow(temp.db, { arkServerUrl: 'https://ark.row', arkswapdUrl: 'https://swap.row' })
+    expect(resolveServerSet(temp.db, { arkServerUrl: 'https://ark.cfg', arkswapdUrl: 'https://swap.cfg' })).toEqual({
+      arkServerUrl: 'https://ark.cfg',
+      arkswapdUrl: 'https://swap.cfg',
+    })
+  })
+})
+
+describe('server_config: effectiveServerSet keeps the pair together', () => {
+  test('config.json pins the Ark server without `lightning` → Ark-only, never the row\'s or default arkswapd', () => {
+    // The exit drill: a regtest arkd pinned, no swap services. Inheriting the
+    // operator's mainnet arkswapd here would fail /setup's pairing check.
+    expect(effectiveServerSet(null, { arkServerUrl: 'http://arkd:7070' })).toEqual({ arkServerUrl: 'http://arkd:7070' })
+    expect(
+      effectiveServerSet({ arkServerUrl: ARK_SERVER_URL, arkswapdUrl: ARKSWAPD_URL }, { arkServerUrl: 'http://arkd:7070' }),
+    ).toEqual({ arkServerUrl: 'http://arkd:7070' })
+  })
+
+  test('a pre-v7 row on the operator\'s Ark server gets the operator\'s arkswapd', () => {
+    expect(effectiveServerSet({ arkServerUrl: ARK_SERVER_URL }, {})).toEqual({
+      arkServerUrl: ARK_SERVER_URL,
+      arkswapdUrl: ARKSWAPD_URL,
+    })
+  })
+
+  test('a pre-v7 row on another Ark server stays Ark-only (the operator\'s arkswapd would not pair)', () => {
+    expect(effectiveServerSet({ arkServerUrl: 'https://ark.other' }, {})).toEqual({ arkServerUrl: 'https://ark.other' })
+  })
+
+  test('a `lightning` block alone overrides the row\'s arkswapd', () => {
+    expect(
+      effectiveServerSet({ arkServerUrl: 'https://ark.row', arkswapdUrl: 'https://swap.row' }, { arkswapdUrl: 'http://arkswapd:9010' }),
+    ).toEqual({ arkServerUrl: 'https://ark.row', arkswapdUrl: 'http://arkswapd:9010' })
+  })
+})
+
+describe('server_config: checkSwapPairing', () => {
+  const SIGNER = '02' + 'ab'.repeat(32)
+  let reply: { status: number; body: unknown }
+  let server: ReturnType<typeof Bun.serve>
+  let url: string
+  beforeEach(() => {
+    reply = { status: 200, body: { network: 'bitcoin', arkSignerPubkey: SIGNER } }
+    server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (req) =>
+        new URL(req.url).pathname === '/v1/swap/info'
+          ? Response.json(reply.body, { status: reply.status })
+          : new Response('not found', { status: 404 }),
+    })
+    url = `http://127.0.0.1:${server.port}`
+  })
+  afterEach(() => {
+    server.stop(true)
+  })
+
+  test('same network and signer → ok (compared x-only)', async () => {
+    expect(await checkSwapPairing(url, 'bitcoin', SIGNER)).toEqual({ ok: true })
+    reply.body = { network: 'bitcoin', arkSignerPubkey: 'ab'.repeat(32) }
+    expect(await checkSwapPairing(url, 'bitcoin', SIGNER)).toEqual({ ok: true })
+  })
+
+  test('another Ark server\'s arkswapd → refused, naming both signers', async () => {
+    reply.body = { network: 'bitcoin', arkSignerPubkey: '03' + 'cd'.repeat(32) }
+    const r = await checkSwapPairing(url, 'bitcoin', SIGNER)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('different Ark server')
+  })
+
+  test('wrong network → refused', async () => {
+    reply.body = { network: 'regtest', arkSignerPubkey: SIGNER }
+    const r = await checkSwapPairing(url, 'bitcoin', SIGNER)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain("'regtest'")
+  })
+
+  test('no /v1/swap/info (an older arkswapd, or not one) → refused with the hint', async () => {
+    const r = await checkSwapPairing(`${url}/nope`, 'bitcoin', SIGNER)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('HTTP 404')
+  })
+
+  test('arkswapd answering 503 (its arkd down) → refused', async () => {
+    reply = { status: 503, body: { error: 'arkd unreachable' } }
+    const r = await checkSwapPairing(url, 'bitcoin', SIGNER)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('HTTP 503')
+  })
+
+  test('unreachable → refused', async () => {
+    server.stop(true)
+    const r = await checkSwapPairing(url, 'bitcoin', SIGNER)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toContain('unreachable')
   })
 })

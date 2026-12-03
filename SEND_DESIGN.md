@@ -28,7 +28,8 @@ cross-refs the ASP-side `FEE_MODEL.md`.
   bridge became it). Keep it functional, not polished; don't over-invest in UI.
 - **One Lightning core.** The send tab calls `sendLightning`
   ([`ln_send.ts`](src/ln_send.ts)), the same core NWC `pay_invoice` uses,
-  against `lightning.arkswapdUrl` from `data/config.json`.
+  against the arkswapd chosen at `/setup` with the Ark server (or pinned by
+  `data/config.json`'s `lightning` block).
 - **Sibling Refresh action** (consolidate-all) lives next to send — see §8. It's
   the only way to mobilize sub-dust / swept VTXOs back into offchain-spendable
   funds without going onchain.

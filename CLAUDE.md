@@ -21,7 +21,9 @@ src/
   server_config.ts           — bridge_server single-row CRUD +
                                resolveServerSet (config.json > row >
                                defaults) + validateServerSet. The fresh-
-                               start Ark server choice, then immutable
+                               start Ark server + arkswapd pair, then
+                               immutable; checkSwapPairing compares the
+                               Ark signer key arkswapd serves
   db.ts                      — bun:sqlite + WAL + append-only MIGRATIONS
   history.ts                 — unified wallet-history ledger (HISTORY_DESIGN.md):
                                one row per money event on every rail; mirrored
@@ -38,8 +40,9 @@ src/
   wallet.ts                  — privateKey → SingleKey → Wallet (in-memory repos)
   lightning_config.ts        — data/config.json `lightning` block (arkswapd
                                URL), strict; the solver-era keys refuse with
-                               the reason; absent ⇒ Ark-only boot, LN
-                               methods refuse
+                               the reason. Pins Lightning over the /setup
+                               row; a config.json that pins the Ark server
+                               without it ⇒ Ark-only boot, LN methods refuse
   ln_send.ts                 — sendLightning: every amount → atomic send
                                (arkswapd, D11); LnSendUnresolved keeps the
                                NWC row pending, too few coins → LnSendRefused
@@ -82,7 +85,7 @@ src/
                                and pokes the reconciler on transitions. Pure
                                accelerator — the 30s reconciler stays the
                                backstop; dead endpoint degrades to polling.
-                               URL derived from lightning.arkswapdUrl
+                               URL derived from the arkswapd URL
   polyfills.ts               — @noble/curves + @scure/btc-signer ESM warming
                                (bun async-ESM require trap) + EventSource shim
   index.ts                   — three-mode boot (setup / ready / degraded);
@@ -266,28 +269,30 @@ row exists. Logs go to stdout; when running in background pipe to
 ## Hot footguns
 
 - **No env vars.** Static defaults live in [`src/defaults.ts`](src/defaults.ts);
-  the nsec lives in the `accounts` sqlite table and the chosen Ark server
-  in the single-row `bridge_server` table — both written at `/setup`.
+  the nsec lives in the `accounts` sqlite table and the chosen Ark server +
+  arkswapd in the single-row `bridge_server` table — both written at `/setup`.
   Don't reintroduce `.env` parsing — it was deliberately removed so the
   bridge is "clone + `bun run dev`" with no setup ritual. The one
   opt-in override is `./data/config.json` (loaded by
   [`src/config.ts`](src/config.ts)) for the docker deployment case —
   any `Config` field present overrides the matching default, missing
-  fields fall through. For **the Ark server specifically** the runtime value is
+  fields fall through. For **the Ark server and arkswapd** the runtime value is
   `resolveServerSet` ([`src/server_config.ts`](src/server_config.ts)):
   `data/config.json` > `bridge_server` row > defaults, so a docker/regtest
-  config.json still wins over the fresh-start row. The file is intentionally
+  config.json still wins over the fresh-start row. They travel as a pair: a
+  config.json that pins `arkServerUrl` pins Lightning with it (`lightning`,
+  strictly parsed; absent ⇒ Ark-only — never the row's or the default
+  arkswapd, which would be another Ark server's), and the operator's arkswapd
+  is the default only beside the operator's Ark server. The file is intentionally
   absent from a fresh clone; don't add it to defaults or examples checked
-  into the repo. Lightning is config.json-only (`lightning`: the arkswapd
-  URL — operator infrastructure, strictly parsed); without it the bridge
-  boots Ark-only. `nostrRelays` in the same
+  into the repo. `nostrRelays` in the same
   file replaces OUTBOX_BOOTSTRAP_RELAYS + NWC_RELAYS_FALLBACK (private
   relay / regtest): the bridge then opens no other relay.
 - **Two-phase boot.** [`src/index.ts`](src/index.ts) starts the web
   server first, then either calls `bootReady` immediately (account
   exists) or waits for POST `/setup` to call it. Don't reorder this
   to "wallet first" — there's no nsec (nor a chosen Ark server) to hand
-  the wallet until setup completes. `bootReady` resolves the Ark server from
+  the wallet until setup completes. `bootReady` resolves the server set from
   the `bridge_server` row at entry (not at process start — the row
   doesn't exist yet on a fresh boot) and stamps them into the ready
   AppState; POST `/setup` validates then writes the row + account

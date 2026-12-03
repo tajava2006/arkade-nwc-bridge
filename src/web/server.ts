@@ -4,10 +4,11 @@ import { decodeInvoice } from '../lib/bolt11'
 
 import type { Config } from '../config'
 import { readServerOverrides } from '../config'
-import { ARK_SERVER_URL, EXIT_QUARANTINE_DM_GRACE_MS, type Network } from '../defaults'
+import { ARK_SERVER_URL, ARKSWAPD_URL, EXIT_QUARANTINE_DM_GRACE_MS, type Network } from '../defaults'
 import {
   setServerRow,
   clearServerRow,
+  effectiveServerSet,
   validateServerSet,
   type ServerSet,
   type ValidateResult,
@@ -199,7 +200,7 @@ export interface WebServerDeps {
   /**
    * Validate the chosen server set before the /setup POST commits it. Injected
    * so tests can stub the network probe; production defaults to
-   * validateServerSet (arkd getInfo network assert).
+   * validateServerSet (arkd getInfo network assert + the arkswapd pairing).
    */
   validateServer?: (set: ServerSet, network: Network) => Promise<ValidateResult>
 }
@@ -363,20 +364,28 @@ export function startWebServer(deps: WebServerDeps): WebServer {
             typeof form.get('nsec') === 'string' ? (form.get('nsec') as string) : ''
 
           // Server selection (fresh-start only, then immutable): the operator's
-          // own Ark server (default) or a custom one. Read first so a re-render
-          // after any later error preserves the choice. Trailing slash trimmed
-          // so URL joins don't double up.
+          // Ark server + arkswapd (default) or another operator's pair. Read
+          // first so a re-render after any later error preserves the choice.
+          // Trailing slash trimmed so URL joins don't double up.
           const override = readServerOverrides()
           const configPinned = override.arkServerUrl != null
           const choice: ServerChoice = (form.get('server_choice') ?? 'hoppe').toString() === 'custom' ? 'custom' : 'hoppe'
           const trimUrl = (raw: string): string => raw.trim().replace(/\/+$/, '')
           const customArk = trimUrl((form.get('ark_url') ?? '').toString())
-          const chosen = { arkServerUrl: choice === 'custom' ? customArk : ARK_SERVER_URL }
-          const serverArgs = { choice, customArk, configPinned }
+          const customSwap = trimUrl((form.get('arkswapd_url') ?? '').toString())
+          const chosen: ServerSet =
+            choice === 'custom'
+              ? { arkServerUrl: customArk, arkswapdUrl: customSwap }
+              : { arkServerUrl: ARK_SERVER_URL, arkswapdUrl: ARKSWAPD_URL }
+          const serverArgs = { choice, customArk, customSwap, configPinned }
 
-          if (choice === 'custom' && !chosen.arkServerUrl) {
+          if (choice === 'custom' && (!customArk || !customSwap)) {
             return htmlResponse(
-              setupView({ error: 'Enter the Ark server URL for a custom server.', pastedNsec, ...serverArgs }),
+              setupView({
+                error: 'Enter both URLs for a custom server: the Ark server and its Lightning swap server (arkswapd).',
+                pastedNsec,
+                ...serverArgs,
+              }),
               { status: 400 },
             )
           }
@@ -414,10 +423,11 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           // Validate the effective set (data/config.json still wins at runtime)
           // BEFORE any DB write. The choice is immutable — change = drain + fresh
           // sqlite — so a typo'd or wrong-network server here would brick the
-          // install, and a wrong-network arkd could silently strand funds on a
-          // chain we can't reach (the load-bearing check). Nothing is persisted
-          // until this passes.
-          const effective = { arkServerUrl: override.arkServerUrl ?? chosen.arkServerUrl }
+          // install, a wrong-network arkd could silently strand funds on a
+          // chain we can't reach (the load-bearing check), and an arkswapd of
+          // another Ark server would park every Lightning send until its
+          // refund. Nothing is persisted until this passes.
+          const effective = effectiveServerSet(chosen, override)
           const check = await validateServer(effective, cfg.network)
           if (!check.ok) {
             return htmlResponse(setupView({ error: check.reason, pastedNsec, ...serverArgs }), {

@@ -1,6 +1,6 @@
 import { html, raw, type RawHtml } from '../../lib/html'
 import { layout } from './layout'
-import { ARK_SERVER_URL } from '../../defaults'
+import { ARK_SERVER_URL, ARKSWAPD_URL } from '../../defaults'
 
 export type ServerChoice = 'hoppe' | 'custom'
 
@@ -9,9 +9,10 @@ export function setupView(args?: {
   pastedNsec?: string
   // Which server radio is checked. Default the operator's own (`hoppe`).
   choice?: ServerChoice
-  // Custom Ark input, preserved across error re-renders.
+  // Custom inputs, preserved across error re-renders.
   customArk?: string
-  // data/config.json pins the Ark server → it overrides the chosen row at runtime.
+  customSwap?: string
+  // data/config.json pins the Ark server (and with it Lightning) → it overrides the chosen row at runtime.
   configPinned?: boolean
 }): RawHtml {
   const choice = args?.choice ?? 'hoppe'
@@ -39,7 +40,7 @@ export function setupView(args?: {
         treat it as a wallet for small, everyday spending amounts only.
       </div>
 
-      <p>This bridge needs the Ark server it will talk to and an Ark identity (nsec). Both are set once, here. The <strong>server choice is then locked to this wallet</strong> — changing it means draining the funds and starting over from a fresh database (there is no multi-server wallet). The nsec is stored in this machine's SQLite file and never sent to the browser again after this flow.</p>
+      <p>This bridge needs the Ark server it will talk to, that server's Lightning swap server, and an Ark identity (nsec). All are set once, here. The <strong>server choice is then locked to this wallet</strong> — changing it means draining the funds and starting over from a fresh database (there is no multi-server wallet). The nsec is stored in this machine's SQLite file and never sent to the browser again after this flow.</p>
 
       ${args?.error ? html`<p style="color:#c00"><strong>${args.error}</strong></p>` : null}
 
@@ -47,19 +48,23 @@ export function setupView(args?: {
         <div class="setup-server">
           <h2>Server</h2>
           ${args?.configPinned
-            ? html`<p class="note bad"><code>data/config.json</code> pins the Ark server, so it overrides this choice at runtime — what you pick here is only recorded.</p>`
+            ? html`<p class="note bad"><code>data/config.json</code> pins the Ark server — and with it Lightning (its <code>lightning</code> block; none = Ark-only) — so it overrides this choice at runtime. What you pick here is only recorded.</p>`
             : null}
 
           <label class="opt"><input type="radio" name="server_choice" value="hoppe" ${checked('hoppe')} /> This bridge's operator — recommended</label>
-          <p class="note muted">${ARK_SERVER_URL}<br />Lightning runs on the operator's own atomic swap server, so <strong>any amount, down to a 1-sat zap</strong>, works in both directions, with no third party in the refund path.</p>
+          <p class="note muted">${ARK_SERVER_URL}<br />${ARKSWAPD_URL}<br />Lightning runs on the operator's own atomic swap server, so <strong>any amount, down to a 1-sat zap</strong>, works in both directions, with no third party in the refund path.</p>
           <p class="note muted">A one-person server, so liquidity is finite: <strong>sending out of Ark</strong> — a cooperative offboard to the chain, or a Lightning payment — is capped at what the operator has stocked. That does <strong>not</strong> make it custodial. In Ark your ownership is the <strong>unilateral-exit</strong> right, not the operator's cooperation: whatever the server's liquidity, you can move <strong>every sat you put here</strong> onto the chain yourself, without the operator — only <em>cooperative</em> exit is liquidity-bound. Funds coming <strong>in</strong> have no cap.</p>
 
-          <label class="opt"><input type="radio" name="server_choice" value="custom" ${checked('custom')} /> Custom — your own Ark server</label>
-          <p class="note muted">Ark only: Lightning needs that server's operator to run the matching swap services, configured in <code>data/config.json</code> (<code>lightning</code>). Without them the wallet works for Ark sends, onchain deposits and withdrawals, and unilateral exit. (The field below is used only with this option.)</p>
+          <label class="opt"><input type="radio" name="server_choice" value="custom" ${checked('custom')} /> Custom — another operator's Ark server and swap server</label>
+          <p class="note muted">Both from the same operator: a swap server works only on its own Ark server. Setup checks the pair, because a mismatched one would hold every Lightning send's funds until its refund, days later. (The fields below are used only with this option.)</p>
           <div class="setup-custom">
             <label>
               Ark server URL
               <input type="text" name="ark_url" placeholder="https://ark.example.com" value="${args?.customArk ?? ''}" autocomplete="off" spellcheck="false" />
+            </label>
+            <label>
+              Lightning swap server (arkswapd) URL
+              <input type="text" name="arkswapd_url" placeholder="https://swap.example.com" value="${args?.customSwap ?? ''}" autocomplete="off" spellcheck="false" />
             </label>
           </div>
         </div>

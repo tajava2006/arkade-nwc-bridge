@@ -398,12 +398,17 @@ column is a Boltz-era leftover written empty). The server is then
 **immutable**: there is no multi-server wallet, so changing it means
 draining funds and starting from a fresh sqlite. See §2 *Identity input*.
 
-Effective Ark server precedence: `data/config.json` > `bridge_server`
-row > `defaults.ts`. A `data/config.json` that pins the URL (the docker /
-regtest override) still wins over the fresh-start row; a disagreement is
-logged. Lightning is `data/config.json`-only (`lightning`: the arkswapd
-URL), parsed strictly; absent, the bridge boots Ark-only and the LN
-methods refuse.
+The row holds the Ark server and its arkswapd (migration v7) — a pair,
+since an arkswapd swaps on one Ark server only; `/setup` checks it against
+arkswapd's `/v1/swap/info` (the Ark signer key, not the URL — an operator's
+arkswapd usually reaches its arkd in-network). Effective precedence:
+`data/config.json` > `bridge_server` row > `defaults.ts`. A
+`data/config.json` that pins the Ark server (the docker / regtest override)
+wins over the row and pins Lightning with it — its `lightning` block,
+parsed strictly; pinned without one, the bridge boots Ark-only and the LN
+methods refuse. The operator's arkswapd is the default only beside the
+operator's Ark server (a pre-v7 row on another server stays Ark-only).
+A disagreement with the row is logged.
 
 ### Two-phase boot
 

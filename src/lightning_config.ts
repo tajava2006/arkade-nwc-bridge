@@ -1,7 +1,8 @@
-// Where the bridge's Lightning rail lives: the operator's own arkswapd, which
-// carries every amount both ways (D11). Operator infrastructure, so it comes
-// from data/config.json (`lightning`), not the /setup form. Absent ⇒ the bridge
-// runs Ark-only and the LN methods refuse.
+// The data/config.json `lightning` block: the arkswapd a deployment pins over
+// what /setup chose (an operator's in-network address, or regtest). arkswapd
+// carries every amount both ways (D11). How it layers with the /setup row —
+// and why pinning the Ark server without this block means Ark-only — is
+// src/server_config.ts (effectiveServerSet).
 //
 // Strict on purpose: a typo here would point payments somewhere nobody chose,
 // so a malformed block refuses boot instead.
