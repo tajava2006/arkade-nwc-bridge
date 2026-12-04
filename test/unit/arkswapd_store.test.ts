@@ -55,10 +55,87 @@ describe('SwapStore', () => {
     expect(store.get('nope')).toBeUndefined()
   })
 
-  test('a second swap for the same invoice is refused', () => {
+  test('a second swap for the same invoice in the same direction is refused', () => {
     const store = SwapStore.open(':memory:')
     store.create(send(1))
     expect(() => store.create({ ...send(1), id: 'other' })).toThrow(DuplicatePaymentHash)
+    store.create(receive(2))
+    expect(() => store.create({ ...receive(2), id: 'other' })).toThrow(DuplicatePaymentHash)
+  })
+
+  test('one invoice may carry a send and a receive — a user paying another through us', () => {
+    const store = SwapStore.open(':memory:')
+    store.create(receive(1))
+    store.create(send(1))
+    expect(store.getByPaymentHash(hash(1), 'send')?.id).toBe('s1')
+    expect(store.getByPaymentHash(hash(1), 'receive')?.id).toBe('r1')
+    expect(store.getByPaymentHash(hash(1))?.id).toBeDefined()
+    expect(store.getByPaymentHash(hash(2), 'send')).toBeUndefined()
+  })
+
+  test('markInternal claims an unpaid receive once, for one send', () => {
+    const store = SwapStore.open(':memory:')
+    store.create(receive(1))
+    store.create(receive(2))
+    expect(store.get('r1')?.internalSend).toBeNull()
+    expect(store.markInternal('r1', 's1')).toBe(true)
+    expect(store.get('r1')?.internalSend).toBe('s1')
+    expect(store.markInternal('r1', 's9')).toBe(false)
+    expect(store.get('r1')?.internalSend).toBe('s1')
+    // only while still invoice_issued: a receive an outside HTLC already funded stays theirs
+    store.transition('r2', 'invoice_issued', 'funded')
+    expect(store.markInternal('r2', 's2')).toBe(false)
+    // never a send row
+    store.create(send(3))
+    expect(store.markInternal('s3', 's3')).toBe(false)
+  })
+
+  test('v4 rebuilds a v3 database in place: every row and field kept, the hash unique per direction', () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'arkswapd-store-')), 'swaps.sqlite')
+    // The schema as v1–v3 shipped it, with one row of each kind.
+    const raw = new Database(path)
+    raw.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at INTEGER NOT NULL);
+      INSERT INTO schema_migrations VALUES (1, 'v1', 0), (2, 'v2', 0), (3, 'v3', 0);
+      CREATE TABLE swaps (
+        id TEXT PRIMARY KEY, direction TEXT NOT NULL CHECK (direction IN ('send', 'receive')),
+        payment_hash TEXT NOT NULL UNIQUE, state TEXT NOT NULL, amount INTEGER NOT NULL,
+        refund_locktime INTEGER NOT NULL, user_pubkey TEXT NOT NULL, fee_sats INTEGER NOT NULL DEFAULT 0,
+        self_delay TEXT, invoice TEXT, funding_outpoint TEXT, funding_value INTEGER, presigs TEXT, preimage TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX idx_swaps_direction_state ON swaps(direction, state);
+      ALTER TABLE swaps ADD COLUMN vhtlc TEXT;
+      ALTER TABLE swaps ADD COLUMN onchain TEXT;
+      INSERT INTO swaps VALUES ('s1', 'send', '${hash(1)}', 'claimed', 1234, 1900000000, '${'aa'.repeat(32)}', 7, '86016',
+        'lnbc1…', 'ff:0', 1241, NULL, '${'11'.repeat(32)}', 10, 20,
+        '{"claimDelaySecs":86016,"refundDelaySecs":389120,"refundNoReceiverDelaySecs":389120}', '{"stage":"done"}');
+      INSERT INTO swaps VALUES ('r2', 'receive', '${hash(2)}', 'invoice_issued', 21, 1900000000, '${'bb'.repeat(32)}', 0, '86016',
+        'lnbc2…', NULL, NULL, NULL, NULL, 30, 30, NULL, NULL);
+    `)
+    raw.close()
+
+    const store = SwapStore.open(path)
+    expect(store.get('s1')).toMatchObject({
+      direction: 'send',
+      state: 'claimed',
+      amount: 1234,
+      feeSats: 7,
+      selfDelay: 86_016n,
+      fundingOutpoint: 'ff:0',
+      fundingValue: 1241,
+      preimage: '11'.repeat(32),
+      vhtlc: { claimDelaySecs: 86_016, refundDelaySecs: 389_120, refundNoReceiverDelaySecs: 389_120 },
+      onchain: { stage: 'done' },
+      internalSend: null,
+      createdAt: 10,
+      updatedAt: 20,
+    })
+    expect(store.get('r2')).toMatchObject({ direction: 'receive', state: 'invoice_issued', invoice: 'lnbc2…', vhtlc: null })
+    store.create({ ...receive(1), id: 'r1' })
+    expect(() => store.create({ ...send(1), id: 'other' })).toThrow(DuplicatePaymentHash)
+    expect(store.list('receive', ['invoice_issued']).map((s) => s.id)).toEqual(['r2', 'r1'])
+    store.close()
   })
 
   test('transition is a compare-and-set that carries its fields atomically', () => {

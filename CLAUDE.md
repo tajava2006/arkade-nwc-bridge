@@ -189,7 +189,9 @@ packages/                    — bun workspace packages (root package.json `work
                                imports only arkswap-core. Same no-env rule: one
                                strict JSON config (unknown keys fail boot). See
                                packages/arkswapd/README.md; float.ts renews its
-                               own float, onchain.ts enforces the VHTLC on chain
+                               own float, onchain.ts enforces the VHTLC on chain,
+                               lnd/internal.ts settles one user paying another's
+                               invoice on the two rows (no Lightning)
 scripts/
   show-nsec.ts               — recovery: print npub/nsec from sqlite
   show-btc-key.ts            — recovery: same key as WIF + tr() descriptor

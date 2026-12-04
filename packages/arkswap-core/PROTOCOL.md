@@ -163,6 +163,50 @@ race a clock (R1, R2, R4, S4) are best-effort; the CSV races (S1, R5) start at
 the VHTLC's own confirmation and are unaffected. The bridge's coin selection
 takes the shallowest coins first. Raising N widens every window instead.
 
+### One user paying another
+
+When a send pays one of arkswapd's own receives (same BOLT11), Lightning can't
+carry it: LND refuses a payment to itself, and the receive's hold-invoice final
+CLTV (R4, 607 blocks) is longer than any HTLC a send may lock (S2, 539 at 90 h).
+arkswapd settles it on the two swaps instead, the way CLN settles a payment to
+itself (`packages/arkswapd/lnd/internal.ts`):
+
+- **T from the receive, not a route.** `/send/init` sees the invoice is ours and
+  sets **T = the receive's preimage horizon + payMargin** — the latest the
+  receiver's P can surface (R4 in time: T_r + MTP lag + slow(D), and for a
+  VHTLC receive + slow(U + K) + its d_s; `receivePreimageHorizon`), with the
+  margin S2 keeps before T. The send's d_s follows from that window as for any
+  send (`sendTimeouts`), so S1 holds with "the HTLC's expiry" read as "the
+  preimage horizon".
+- **Funded → the receive is the send's.** arkswapd claims the receive for that
+  send (once, while it is unpaid and the real invoice still OPEN — an outside
+  HTLC that got there first keeps the invoice), cancels the real hold invoice,
+  and funds the receive from its float as if an HTLC had arrived. The real
+  invoice is never settled.
+- **The receiver's claim pays the send.** The receiver claims as for any
+  receive; arkswapd claims the send with that P. Whatever asks "LND" about the
+  payment (cancel gate, resolve, scanner, on-chain executor) gets the answer
+  read off the two rows: in flight while the receive is unpaid or funded,
+  succeeded once it settled, failed once it can't (never funded, or refunded to
+  arkswapd). So the payer's cooperative cancel opens only once arkswapd has its
+  funding of the receive back — and the payer's T refund opens after the
+  horizon, past arkswapd's own T_r refund.
+- Neither user does anything different, and the fee is the ordinary send fee.
+
+On mainnet, for a receive issued just now (T is fixed by the receive, so the
+window shrinks as the receive ages):
+
+| | VHTLC receive | 4-leaf receive (below dust) |
+|---|---|---|
+| T − funding | 91.34 h | 7.35 h |
+| send d_s | 4.50 d | |
+| funding coin needs | 4.46 d of batch life | |
+
+The window grows with arkswapd's `receiveWindowSecs`: it stays under the 96 h
+the bridge accepts only while that is ≤ 38384 s (~10.66 h), and its funding
+life (4.46 d at 6 h) is now the longest the bridge's auto-refresh window must
+stay above (operator workspace `SETTINGS.md` §1).
+
 ## Recovery, in order
 
 | situation | path | time |
@@ -198,6 +242,9 @@ for the swap's own output:
   before T; S4: T to the unroll deadline; arkswapd: between d_c and d_s).
 - **Fuel:** an empty fuel address can't push an unroll before its deadline.
 - **Below dust** the funder is trusted up to `a` (see the 4-leaf section).
+- **Another arkswapd's invoice of dust or more can't be paid:** its 607-block
+  final CLTV doesn't fit under a send's 539 (R4 vs S2). Only one arkswapd's own
+  users pay each other (above); below dust the receive invoice is short enough.
 - A send whose VHTLC the server unrolls without paying waits for S4's deadline
   on the bridge side (no loss — preimage-less, nobody else can take it — but
   locked up to a batch life).

@@ -177,9 +177,9 @@ export class ReceiveService {
 
     // Idempotent init (F17): the same payment hash with its hold invoice still
     // unpaid returns that invoice instead of minting a second one.
-    const prior = store.getByPaymentHash(paymentHash)
+    const prior = store.getByPaymentHash(paymentHash, 'receive')
     if (prior) {
-      if (prior.direction === 'receive' && prior.state === 'invoice_issued' && prior.invoice) {
+      if (prior.state === 'invoice_issued' && prior.invoice && !prior.internalSend) {
         return { swapId: prior.id, invoice: prior.invoice, script: prior.vhtlc ? 'vhtlc' : 'atomic4' }
       }
       throw badRequest(`payment hash already has an atomic swap (${prior.state})`)
