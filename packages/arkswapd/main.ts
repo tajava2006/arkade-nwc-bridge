@@ -8,6 +8,7 @@ import { arkdNetworkMismatch, ArkSigner } from './ark/signer.ts'
 import { checkConfigFiles, ConfigError, loadConfig, type ArkswapdConfig } from './config.ts'
 import { startHttp } from './http.ts'
 import { LndClient } from './lnd/client.ts'
+import { InternalLightning } from './lnd/internal.ts'
 import { probeLnd } from './lnd/probe.ts'
 import { createLogger } from './log.ts'
 import { probeUntilAnswered } from './probe.ts'
@@ -82,9 +83,12 @@ const emit = (swapId: string, state: string) => {
   log.debug(`swap ${swapId} → ${state}`)
   push.publish(swapId, state)
 }
-const send = new SendService({ store, signer, lnd, knobs: config.swap, log, locks, emit })
+// What the swap paths call "LND": a payment to one of our own receive invoices
+// settles here instead (lnd/internal.ts). Float upkeep and the CLI use LND itself.
+const lightning = new InternalLightning({ lnd, store, fund: (id) => receive.onHoldAccepted(id), log })
+const send = new SendService({ store, signer, lnd: lightning, knobs: config.swap, log, locks, emit })
 const floatLock = new FloatLock()
-const receive = new ReceiveService({ store, signer, lnd, knobs: config.swap, log, locks, emit, floatLock })
+const receive = new ReceiveService({ store, signer, lnd: lightning, knobs: config.swap, log, locks, emit, floatLock })
 const info = async () => {
   try {
     return { network: config.network, arkSignerPubkey: (await signer.getInfo()).signerPubkey }
@@ -129,7 +133,7 @@ if (config.chain) {
       ? new BitcoindOnchainProvider(new BitcoindRpc({ url: c.url, user: c.user, password: readFileSync(c.passwordPath, 'utf8').trim() }))
       : new EsploraProvider(c.url)
   chainProvider = provider
-  onchain = new OnchainExecutor({ store, signer, provider, network: config.network, lnd, receive, locks, log, emit })
+  onchain = new OnchainExecutor({ store, signer, provider, network: config.network, lnd: lightning, receive, locks, log, emit })
   void onchain
     .fuel()
     .then(async (w) => {

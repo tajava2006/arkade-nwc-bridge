@@ -59,6 +59,48 @@ const MIGRATIONS: readonly Migration[] = [
     // swap whose VHTLC an unroll reached, so the offchain paths step aside.
     sql: `ALTER TABLE swaps ADD COLUMN onchain TEXT;`,
   },
+  {
+    version: 4,
+    description: 'internal payments: one swap per invoice per direction, internal_send on the receive',
+    // One user paying another's invoice through us has a send and a receive on
+    // the same payment hash (lnd/internal.ts), so the hash is unique per
+    // direction now; the idempotent inits still read their own direction back.
+    // internal_send: the send swap paying this receive here instead of over
+    // Lightning — set once, while the receive is still invoice_issued. SQLite
+    // can't drop a column constraint, so the table is rebuilt.
+    sql: `
+      CREATE TABLE swaps_v4 (
+        id               TEXT    PRIMARY KEY,
+        direction        TEXT    NOT NULL CHECK (direction IN ('send', 'receive')),
+        payment_hash     TEXT    NOT NULL,
+        state            TEXT    NOT NULL,
+        amount           INTEGER NOT NULL,
+        refund_locktime  INTEGER NOT NULL,
+        user_pubkey      TEXT    NOT NULL,
+        fee_sats         INTEGER NOT NULL DEFAULT 0,
+        self_delay       TEXT,
+        invoice          TEXT,
+        funding_outpoint TEXT,
+        funding_value    INTEGER,
+        presigs          TEXT,
+        preimage         TEXT,
+        created_at       INTEGER NOT NULL,
+        updated_at       INTEGER NOT NULL,
+        vhtlc            TEXT,
+        onchain          TEXT,
+        internal_send    TEXT,
+        UNIQUE (payment_hash, direction)
+      );
+      INSERT INTO swaps_v4 (id, direction, payment_hash, state, amount, refund_locktime, user_pubkey, fee_sats,
+        self_delay, invoice, funding_outpoint, funding_value, presigs, preimage, created_at, updated_at, vhtlc, onchain)
+      SELECT id, direction, payment_hash, state, amount, refund_locktime, user_pubkey, fee_sats,
+        self_delay, invoice, funding_outpoint, funding_value, presigs, preimage, created_at, updated_at, vhtlc, onchain
+      FROM swaps;
+      DROP TABLE swaps;
+      ALTER TABLE swaps_v4 RENAME TO swaps;
+      CREATE INDEX idx_swaps_direction_state ON swaps(direction, state);
+    `,
+  },
 ]
 
 export interface SwapRow {
@@ -80,6 +122,8 @@ export interface SwapRow {
   vhtlc: VhtlcDelays | null
   /** Set once the on-chain executor owns the swap. */
   onchain: OnchainProgress | null
+  /** A receive only: the send swap paying it here rather than over Lightning (lnd/internal.ts). */
+  internalSend: string | null
   createdAt: number
   updatedAt: number
 }
@@ -145,6 +189,7 @@ interface DbRow {
   preimage: string | null
   vhtlc: string | null
   onchain: string | null
+  internal_send: string | null
   created_at: number
   updated_at: number
 }
@@ -166,6 +211,7 @@ const fromDb = (r: DbRow): SwapRow => ({
   preimage: r.preimage,
   vhtlc: r.vhtlc === null ? null : (JSON.parse(r.vhtlc) as VhtlcDelays),
   onchain: r.onchain === null ? null : (JSON.parse(r.onchain) as OnchainProgress),
+  internalSend: r.internal_send,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 })
@@ -193,7 +239,7 @@ export class SwapStore {
     this.db.close()
   }
 
-  /** Throws `DuplicatePaymentHash` when the invoice already has a swap. */
+  /** Throws `DuplicatePaymentHash` when the invoice already has a swap in this direction. */
   create(s: NewSwap): SwapRow {
     const now = nowSecs()
     try {
@@ -236,9 +282,31 @@ export class SwapStore {
     return r ? fromDb(r) : undefined
   }
 
-  getByPaymentHash(paymentHash: string): SwapRow | undefined {
-    const r = this.db.query<DbRow, { h: string }>('SELECT * FROM swaps WHERE payment_hash = $h').get({ h: paymentHash })
+  /** The swap in this direction for an invoice. Without a direction, the newest of the two (the operator CLI). */
+  getByPaymentHash(paymentHash: string, direction?: Direction): SwapRow | undefined {
+    const r = direction
+      ? this.db
+          .query<DbRow, { h: string; d: Direction }>('SELECT * FROM swaps WHERE payment_hash = $h AND direction = $d')
+          .get({ h: paymentHash, d: direction })
+      : this.db
+          .query<DbRow, { h: string }>('SELECT * FROM swaps WHERE payment_hash = $h ORDER BY created_at DESC, id DESC LIMIT 1')
+          .get({ h: paymentHash })
     return r ? fromDb(r) : undefined
+  }
+
+  /**
+   * Claim a receive for one of our own sends (lnd/internal.ts): only while the
+   * receive is still unpaid and nobody claimed it before. False when either no
+   * longer holds — compare-and-set, like `transition`.
+   */
+  markInternal(receiveId: string, sendId: string): boolean {
+    const res = this.db
+      .query(
+        `UPDATE swaps SET internal_send = $send, updated_at = $now
+         WHERE id = $id AND direction = 'receive' AND state = 'invoice_issued' AND internal_send IS NULL`,
+      )
+      .run({ id: receiveId, send: sendId, now: nowSecs() })
+    return res.changes === 1
   }
 
   /** Swap counts per direction and state (the operator CLI's getinfo). */

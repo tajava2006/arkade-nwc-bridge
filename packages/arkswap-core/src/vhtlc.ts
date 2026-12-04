@@ -210,6 +210,27 @@ export type VhtlcDelays = Omit<OfferedVhtlc, 'refundLocktime'>
 export const receiveClaimDeadline = (p: VhtlcPolicy, refundLocktime: number, claimDelaySecs: number): number =>
   refundLocktime - receiveWindowSecs(p, claimDelaySecs)
 
+/**
+ * The latest moment a receive's preimage can surface — R4's horizon, in time
+ * rather than blocks: the user unrolls at T, and its on-chain claim lands just
+ * before arkswapd's own leaf could (d_s after the VHTLC confirmed, read on MTP),
+ * then D to see it. A 4-leaf receive has no on-chain claim: its claim can land
+ * offchain until arkswapd's T refund does, once MTP passes T.
+ *
+ * A send that pays one of arkswapd's own receive invoices settles on that
+ * receive's preimage instead of over Lightning (arkswapd `lnd/internal.ts`), so
+ * the send's T must lie past this — before it, the payer's T refund could beat
+ * arkswapd's claim (an internal S2).
+ */
+export const receivePreimageHorizon = (
+  p: VhtlcPolicy,
+  o: { refundLocktime: number; refundNoReceiverDelaySecs?: number },
+): number =>
+  o.refundLocktime +
+  p.mtpLagSecs +
+  slow(p, p.detectBlocks) +
+  (o.refundNoReceiverDelaySecs === undefined ? 0 : slow(p, unrollBlocks(p) + p.confirmBlocks) + o.refundNoReceiverDelaySecs)
+
 /** S4/R2: the latest moment an unroll can start and still be on chain before its batch is swept. */
 export const unrollDeadline = (p: VhtlcPolicy, batchExpirySecs: number): number =>
   batchExpirySecs - slow(p, p.detectBlocks + unrollBlocks(p) + p.confirmBlocks)

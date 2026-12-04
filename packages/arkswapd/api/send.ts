@@ -10,6 +10,7 @@ import {
   finishClaim,
   isVhtlcScript,
   policyFor,
+  receivePreimageHorizon,
   sendFeeSats,
   sendTimeouts,
   SwapDirection,
@@ -25,6 +26,7 @@ import type { SwapKnobs } from '../config.ts'
 import { hrpOf, type ArkSigner } from '../ark/signer.ts'
 import type { LndClient } from '../lnd/client.ts'
 import type { Logger } from '../log.ts'
+import { sameInvoice } from '../lnd/internal.ts'
 import { maxCltvBlocks, sendWindowSecs } from '../send_window.ts'
 import { DuplicatePaymentHash, type SwapRow, type SwapStore } from '../store.ts'
 import type { ServerSendState } from '../state.ts'
@@ -123,18 +125,33 @@ export class SendService {
     // Idempotent init (F17): an unfunded init for this invoice with T still well
     // ahead is handed back as-is, so a client that failed before funding can retry.
     const feeSats = sendFeeSats(a, knobs.sendFeePercent)
-    let swap = store.getByPaymentHash(decoded.paymentHash)
+    const policy = policyFor(Number(info.unilateralExitDelay), info.network)
+    let swap = store.getByPaymentHash(decoded.paymentHash, 'send')
     if (swap) {
-      if (!(swap.direction === 'send' && swap.state === 'init' && swap.refundLocktime > nowSecs() + knobs.payMarginSecs)) {
+      if (!(swap.state === 'init' && swap.refundLocktime > nowSecs() + knobs.payMarginSecs)) {
         throw badRequest(`invoice already has an atomic swap in progress (${swap.state})`)
       }
     } else {
-      const window = sendWindowSecs(await this.routeCltvDelta(decoded, a), this.windowCfg)
+      // One of our own receive invoices: paid here, not over Lightning
+      // (lnd/internal.ts), on the receive's preimage — so T must outlast the
+      // latest that can surface, not a route. Not capped by sendWindowSecs:
+      // that window is a CLTV budget, and nothing routes here.
+      const own = store.getByPaymentHash(decoded.paymentHash, 'receive')
+      const internal = own !== undefined && sameInvoice(own.invoice, invoice)
+      if (internal && (own.state !== 'invoice_issued' || own.internalSend)) {
+        throw badRequest(`this invoice is no longer payable (${own.internalSend ? 'being paid' : own.state})`)
+      }
       const id = randomBytes(16).toString('hex')
-      if (window < knobs.sendWindowSecs) this.d.log.debug(`send ${id}: T sized to ${window}s from the measured route`)
+      const window = internal
+        ? receivePreimageHorizon(policy, { refundLocktime: own.refundLocktime, refundNoReceiverDelaySecs: own.vhtlc?.refundNoReceiverDelaySecs }) +
+          knobs.payMarginSecs -
+          nowSecs()
+        : sendWindowSecs(await this.routeCltvDelta(decoded, a), this.windowCfg)
+      if (internal) this.d.log.debug(`send ${id}: pays our own receive ${own.id} — T sized to ${window}s past its preimage horizon`)
+      else if (window < knobs.sendWindowSecs) this.d.log.debug(`send ${id}: T sized to ${window}s from the measured route`)
       const now = nowSecs()
       const t = usesVhtlc(SwapDirection.Send, a, feeSats, dust)
-        ? sendTimeouts(policyFor(Number(info.unilateralExitDelay), info.network), {
+        ? sendTimeouts(policy, {
             nowSecs: now,
             windowSecs: window,
             payMarginSecs: knobs.payMarginSecs,

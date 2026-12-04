@@ -65,7 +65,7 @@ The request and response shapes are the Boltz fork's. Errors come back as
 
 | endpoint | does |
 |---|---|
-| `POST /v1/swap/send/init` `{invoice, userPubkey}` | `{swapId, boltzPubkey, refundLocktime, exitDelay, boltzScriptDelay, feeSats, dust, vtxoMin, script, vhtlc?}`. `script` is `vhtlc` (dust+) or `4leaf`; a VHTLC comes with its three CSV delays. T is sized from a route measurement, capped by `sendWindowSecs`. Calling it again for an unfunded invoice returns the same swap |
+| `POST /v1/swap/send/init` `{invoice, userPubkey}` | `{swapId, boltzPubkey, refundLocktime, exitDelay, boltzScriptDelay, feeSats, dust, vtxoMin, script, vhtlc?}`. `script` is `vhtlc` (dust+) or `4leaf`; a VHTLC comes with its three CSV delays. T is sized from a route measurement, capped by `sendWindowSecs` — except for one of our own receive invoices (below). Calling it again for an unfunded invoice returns the same swap. An own invoice that is no longer payable (paid, being paid, expired) is refused here, before anything is funded |
 | `POST …/send/fund` `{swapId, presigs?, fundingOutpoint?}` | Finds the funding through arkd's indexer, verifies it (and the presigs — a VHTLC has none), pays, then claims. Returns `{status:'claimed', preimage, claimTxid}` or `{status:'failed', error}` |
 | `POST …/send/cancel` `{swapId, fundingOutpoint, outputs, presigs}` | Co-signs the funder's unwind, only when the cancel gate says the payment is dead. Otherwise `{status:'refused', error}` |
 | `GET …/send/status?swapId=` | `{state, preimage?}` |
@@ -107,6 +107,34 @@ Two additions over the fork:
 - **An accepted HTLC that provably cannot be funded is cancelled at once.**
   The payer gets the HTLC back immediately. The fork held it until LND
   timed it out.
+
+## One user paying another (`lnd/internal.ts`)
+
+Users of one arkswapd pay each other's invoices without Lightning — LND won't
+pay itself, and a receive's 607-block final CLTV wouldn't fit under a send's
+cap anyway. `InternalLightning` wraps LND for the send and receive services and
+the on-chain executor; for any other invoice it passes straight through.
+
+- `/send/init` on an own receive's invoice (same BOLT11, either case) sizes T
+  past that receive's preimage horizon (`receivePreimageHorizon` + payMargin,
+  ~91 h on mainnet), not from a route, and not capped by `sendWindowSecs`.
+- `/send/fund` marks the receive as this send's (`internal_send`, once, only
+  while the receive is `invoice_issued` and the real invoice OPEN), cancels the
+  real hold invoice and funds the receive from the float. It then waits up to
+  60 s for the receiver's claim: claimed → `{status:'claimed', preimage}` as
+  usual; not yet → 503 "outcome unknown", and the scanner's `resolveInflight`
+  claims once the receiver does.
+- LND's answers are read off the two rows (send `ln_inflight` + receive unpaid
+  or funded → IN_FLIGHT; receive settled → SUCCEEDED with its preimage;
+  receive failed or refunded → FAILED), so the cancel gate, scanner and
+  executor work unchanged. The real hold invoice is only ever cancelled.
+- The fee is the ordinary send fee.
+- The store keeps one send and one receive per payment hash (`UNIQUE
+  (payment_hash, direction)`, migration v4 — before it, the payer's `/send/init`
+  hit the receive's row).
+
+The timing, and why each side stays safe: `packages/arkswap-core/PROTOCOL.md`
+"One user paying another".
 
 ## Push channel
 
