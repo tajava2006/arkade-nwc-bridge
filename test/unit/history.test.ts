@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
 import {
   claimWebLnSend,
   failWebLn,
@@ -21,7 +21,7 @@ import { createOffboard, markOffboardSettled } from '../../src/offboards'
 import { openTempDb, type TempDb } from '../helpers/db'
 
 let tmp: TempDb
-let db: Database
+let db: Db
 
 beforeEach(() => {
   tmp = openTempDb()

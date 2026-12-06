@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
+import { openMemoryDb } from '../helpers/db'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import { startPushWs, derivePushWsUrl, type PushWs } from '../../src/atomic/push_ws'
 
@@ -73,12 +74,12 @@ async function waitFor(pred: () => boolean, ms = 3000): Promise<void> {
   throw new Error('waitFor timed out')
 }
 
-let db: Database
+let db: Db
 let repo: SqliteAtomicSwapRepository
 let client: PushWs | undefined
 
 beforeEach(() => {
-  db = new Database(':memory:')
+  db = openMemoryDb()
   SqliteAtomicSwapRepository.migrate(db)
   repo = new SqliteAtomicSwapRepository(db)
 })

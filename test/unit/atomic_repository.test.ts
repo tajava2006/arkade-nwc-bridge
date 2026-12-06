@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
+import { openMemoryDb } from '../helpers/db'
 import { SwapDirection } from 'arkswap-core'
 import {
   DuplicateSwapError,
@@ -23,11 +24,11 @@ function newReceive(id: string, paymentHash: string): NewAtomicSwap {
   }
 }
 
-let db: Database
+let db: Db
 let repo: SqliteAtomicSwapRepository
 
 beforeEach(() => {
-  db = new Database(':memory:')
+  db = openMemoryDb()
   SqliteAtomicSwapRepository.migrate(db)
   repo = new SqliteAtomicSwapRepository(db)
 })

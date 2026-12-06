@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
 import { ChainTxType, type ChainTx } from '@arkade-os/sdk'
 import { openTempDb, type TempDb } from '../helpers/db'
 import { makeSpendEvidence, fakeTxid } from '../helpers/evidence'
@@ -12,7 +12,7 @@ import { makeExitCostOracle } from '../../src/exit/cost_oracle'
 // makes a clean coin look written off, and throwing takes the send path down.
 
 let t: TempDb
-let db: Database
+let db: Db
 beforeEach(() => {
   t = openTempDb()
   db = t.db

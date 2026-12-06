@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { openDatabase } from '../../src/host/bun_db'
 import { createConnection } from '../../src/nostr/connections'
-import { openTempDb, type TempDb } from '../helpers/db'
+import { openTempDb, TEST_DB_DRIVER, type TempDb } from '../helpers/db'
 
 describe('database migrations', () => {
   let temp: TempDb
@@ -58,34 +57,27 @@ describe('database migrations', () => {
   })
 
   test('re-opening the same db is idempotent (no double-apply)', () => {
-    const path = temp.path
-    temp.db.close()
-
-    const db2 = openDatabase(path)
-    try {
-      const count = db2
-        .query<{ c: number }, []>('SELECT COUNT(*) AS c FROM schema_migrations')
-        .get()
-      expect(count?.c).toBe(7)
-    } finally {
-      db2.close()
-    }
+    const db2 = temp.reopen()
+    const count = db2
+      .query<{ c: number }, []>('SELECT COUNT(*) AS c FROM schema_migrations')
+      .get()
+    expect(count?.c).toBe(7)
   })
 
   test('a DB from a newer epoch (or pre-reset) is refused, not migrated over', () => {
-    const path = temp.path
     // Simulate a pre-epoch-reset DB: a migration version this build has
     // never heard of. Opening must throw instead of running against a
     // schema whose columns mean different things.
     temp.db
       .query('INSERT INTO schema_migrations (version, description, applied_at) VALUES (?, ?, ?)')
       .run(16, 'pre-reset migration', 1)
-    temp.db.close()
 
-    expect(() => openDatabase(path)).toThrow(/newer than this build/)
+    expect(() => temp.reopen()).toThrow(/newer than this build/)
   })
 
-  test('WAL journal mode is enabled', () => {
+  // The desktop host's pragma (src/host/bun_db.ts); the Android pool VFS
+  // uses a rollback journal (APP_DESIGN.md §5.2).
+  test.skipIf(TEST_DB_DRIVER !== 'bun')('WAL journal mode is enabled', () => {
     const mode = temp.db.query<{ journal_mode: string }, []>('PRAGMA journal_mode').get()
     expect(mode?.journal_mode).toBe('wal')
   })

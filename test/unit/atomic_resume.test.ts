@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
+import { openMemoryDb } from '../helpers/db'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import {
   inflightSends,
@@ -20,12 +21,12 @@ import { schnorr } from '@noble/curves/secp256k1.js'
 const spent = async (): Promise<boolean> => true
 const notSpent = async (): Promise<boolean> => false
 
-let db: Database
+let db: Db
 let repo: SqliteAtomicSwapRepository
 const realFetch = globalThis.fetch
 
 beforeEach(() => {
-  db = new Database(':memory:')
+  db = openMemoryDb()
   SqliteAtomicSwapRepository.migrate(db)
   repo = new SqliteAtomicSwapRepository(db)
 })

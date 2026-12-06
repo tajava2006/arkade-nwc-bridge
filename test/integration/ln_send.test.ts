@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
+import { openMemoryDb } from '../helpers/db'
 
 import { LnSendRefused, sendLightning } from '../../src/ln_send'
 import { INVOICE_21_SAT, INVOICE_2000_SAT, INVOICE_NO_AMOUNT, makeWalletStub } from '../helpers/mocks'
@@ -17,7 +18,7 @@ afterEach(() => {
 
 const base = {
   arkServerUrl: 'http://arkd.invalid',
-  db: new Database(':memory:'),
+  db: openMemoryDb(),
   wallet: makeWalletStub(),
   lightning: { arkswapdUrl: 'http://arkswapd.invalid' },
 }

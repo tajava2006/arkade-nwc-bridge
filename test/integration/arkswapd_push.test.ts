@@ -1,13 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import { derivePushWsUrl, startPushWs } from '../../src/atomic/push_ws'
-import { openDatabase } from '../../src/host/bun_db'
 import { startHttp } from '../../packages/arkswapd/http.ts'
 import { createLogger } from '../../packages/arkswapd/log.ts'
 import { PushHub } from '../../packages/arkswapd/push.ts'
+import { openTempDb } from '../helpers/db'
 
 // arkswapd's /v1/ws: the wire protocol, and — the point of it — the bridge's
 // own unchanged push client waking its reconciler off arkswapd's updates.
@@ -82,7 +79,8 @@ describe('arkswapd push channel', () => {
   })
 
   test("the bridge's unchanged client subscribes its open swaps and is poked by arkswapd's updates", async () => {
-    const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'bridge-push-')), 'bridge.sqlite'))
+    const tmp = openTempDb()
+    const db = tmp.db
     new SqliteAtomicSwapRepository(db).create({
       id: 'bridge-swap',
       direction: SwapDirection.Send,
@@ -107,6 +105,6 @@ describe('arkswapd push channel', () => {
     for (let i = 0; i < 100 && pokes === before; i++) await Bun.sleep(10)
     expect(pokes).toBe(before + 1)
     client.stop()
-    db.close()
+    tmp.cleanup()
   })
 })

@@ -187,7 +187,7 @@ describe('sendClinkAck (the single receipt funnel)', () => {
       },
     }) as unknown as SimplePool
 
-  function plantReceive(db: import('bun:sqlite').Database, state: 'funded' | 'settled'): void {
+  function plantReceive(db: import('../../src/db').Db, state: 'funded' | 'settled'): void {
     const repo = new SqliteAtomicSwapRepository(db)
     repo.create({
       id: 'rcv-ack-1',
@@ -205,7 +205,7 @@ describe('sendClinkAck (the single receipt funnel)', () => {
     }
   }
 
-  function plantReceiptRow(db: import('bun:sqlite').Database): void {
+  function plantReceiptRow(db: import('../../src/db').Db): void {
     db.query(
       `INSERT INTO clink_subdust_receipts (payment_hash, payer_pubkey, request_id, relay, zap_request, zap_invoice, created_at)
        VALUES (?, ?, 'req-1', 'wss://r', NULL, NULL, ?)`,
@@ -268,7 +268,7 @@ describe('sendClinkAck (the single receipt funnel)', () => {
     }
   })
 
-  function plantZapRow(db: import('bun:sqlite').Database, zapRequest: string | null): void {
+  function plantZapRow(db: import('../../src/db').Db, zapRequest: string | null): void {
     db.query(
       `INSERT INTO clink_subdust_receipts (payment_hash, payer_pubkey, request_id, relay, zap_request, zap_invoice, created_at)
        VALUES (?, ?, 'req-1', 'wss://r', ?, ?, ?)`,

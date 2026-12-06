@@ -13,10 +13,11 @@ const BUILTIN = new RegExp(
 )
 
 describe('core: no Bun or Node builtins in the worker graph', () => {
-  test('src/core.ts bundles for the browser without touching one', async () => {
+  // The core, and the storage adapter the worker hands it.
+  test('src/core.ts and src/host/wasm_db.ts bundle for the browser without touching one', async () => {
     const hits: string[] = []
     const result = await Bun.build({
-      entrypoints: ['src/core.ts'],
+      entrypoints: ['src/core.ts', 'src/host/wasm_db.ts'],
       target: 'browser',
       plugins: [
         {

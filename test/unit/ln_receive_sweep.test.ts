@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
+import { openMemoryDb } from '../helpers/db'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import { absoluteExpiry, sweepExpiredAtomicReceives } from '../../src/ln_receive'
 
@@ -8,10 +9,10 @@ import { absoluteExpiry, sweepExpiredAtomicReceives } from '../../src/ln_receive
 const GRACE = 15 * 60
 const NOW = 1_800_000_000
 
-let db: Database
+let db: Db
 let repo: SqliteAtomicSwapRepository
 beforeEach(() => {
-  db = new Database(':memory:')
+  db = openMemoryDb()
   SqliteAtomicSwapRepository.migrate(db)
   repo = new SqliteAtomicSwapRepository(db)
 })

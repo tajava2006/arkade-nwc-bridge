@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
 import { reconcileBoardingHistory, type BoardingHistoryDeps } from '../../src/boarding_history'
 import type { HistoryRow } from '../../src/history'
 import { openTempDb, type TempDb } from '../helpers/db'
 
 let tmp: TempDb
-let db: Database
+let db: Db
 
 beforeEach(() => {
   tmp = openTempDb()
