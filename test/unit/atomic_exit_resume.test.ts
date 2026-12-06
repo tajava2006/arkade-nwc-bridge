@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { Wallet } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import { resumeAtomicSends, type AtomicSendDeps } from '../../src/atomic/send'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { createOrRestartExitOp, setExitOpState, SWAP_EXIT_RETRY_SECS } from '../../src/exit/ops'
 
 // A send the exit engine took on chain (PROTOCOL.md S4) is reconciled from

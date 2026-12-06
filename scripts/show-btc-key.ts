@@ -16,7 +16,7 @@ import { schnorr } from '@noble/curves/secp256k1.js'
 import { WIF, p2tr } from '@scure/btc-signer'
 import { getNetwork } from '@arkade-os/sdk'
 import { hexToBytes } from 'nostr-tools/utils'
-import { loadConfig } from '../src/config'
+import { loadConfig } from '../src/host/bun_config'
 import { NETWORK } from '../src/defaults'
 import { withChecksum } from '../src/lib/descriptor'
 

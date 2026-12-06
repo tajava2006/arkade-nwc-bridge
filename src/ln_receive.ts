@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { decodeInvoice } from './lib/bolt11'
 import type { Wallet } from '@arkade-os/sdk'
 import { issueAtomicReceive, driveAtomicReceives, type AtomicReceiveDeps } from './atomic/receive'
@@ -19,7 +19,7 @@ export interface LnReceiveDeps {
   /** ASP (arkd) REST base — the claim needs server params. */
   arkServerUrl: string
   /** sqlite handle — atomic receives persist for restart-safe claiming. */
-  db: Database
+  db: Db
   /** Operator DM sink — passed through to the atomic receive driver. */
   notify?: NotifyFn
   /** Exit-engine hand-off for an on-chain claim (AtomicReceiveDeps.startExit). */
@@ -125,7 +125,7 @@ export type ExpiryDecoder = (invoice: string) => number
  * refunds funded past T; claimed retries settle). Returns the swept swap ids.
  */
 export function sweepExpiredAtomicReceives(
-  db: Database,
+  db: Db,
   nowSec: number,
   decodeExpiry: ExpiryDecoder = absoluteExpiry,
 ): string[] {

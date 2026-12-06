@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { createConnection } from '../../src/nostr/connections'
 import { openTempDb, type TempDb } from '../helpers/db'
 

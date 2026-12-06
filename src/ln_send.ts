@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import type { Wallet } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository, SwapDirection } from './atomic'
 import { AtomicInsufficientFunds, atomicSend } from './atomic/send'
@@ -17,7 +17,7 @@ export interface LnSendDeps {
   /** ASP (arkd) REST base — the atomic send's server params. */
   arkServerUrl: string
   /** sqlite handle — the atomic send persists its swaps for refund recovery. */
-  db: Database
+  db: Db
   notify?: NotifyFn
 }
 

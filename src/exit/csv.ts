@@ -85,7 +85,7 @@ export function availableExitPath(
 }
 
 /** The preimage of a receive swap whose VHTLC is this vault vtxo — what unlocks its claim leaf on chain. */
-export function swapPreimageFor(db: import('bun:sqlite').Database, txid: string, vout: number): Uint8Array | undefined {
+export function swapPreimageFor(db: import('../db').Db, txid: string, vout: number): Uint8Array | undefined {
   const r = db
     .query<{ preimage: string }, [string]>(
       `SELECT preimage FROM atomic_swaps WHERE funding_outpoint = ? AND direction = 'receive' AND preimage IS NOT NULL`,

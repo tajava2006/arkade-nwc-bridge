@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { recordOnboardPending, settleOnboard } from './history'
 import type { NotifyFn } from './nostr/notifier'
 
@@ -26,7 +26,7 @@ interface BoardingUtxoLike {
 }
 
 export interface BoardingHistoryDeps {
-  db: Database
+  db: Db
   /** wallet.getBoardingUtxos() — throws on network failure (pass aborts). */
   getBoardingUtxos(): Promise<BoardingUtxoLike[]>
   /**
@@ -51,7 +51,7 @@ interface SeenRow {
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 const SENTINEL = { txid: '', vout: -1 }
 
-function markSeen(db: Database, txid: string, vout: number, kind: string): void {
+function markSeen(db: Db, txid: string, vout: number, kind: string): void {
   db.query(
     `INSERT INTO boarding_seen (txid, vout, kind, first_seen) VALUES (?, ?, ?, ?)
      ON CONFLICT(txid, vout) DO UPDATE SET kind = excluded.kind`,

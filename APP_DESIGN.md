@@ -1,0 +1,564 @@
+# APP_DESIGN.md — one core, two hosts (desktop + Android)
+
+Status: **draft**, 2026-12-04, branch `epic/app-port`. Evidence for every
+"proven" below is in [`spikes/android-host/README.md`](spikes/android-host/README.md).
+Open items are marked **Q-…** (unknown) or **D-…** (decision pending data).
+
+## 1. Goal and the hard constraint
+
+Run the bridge as a phone app that keeps working with the app closed —
+answering NWC, receiving Lightning through the CLINK offer and arkswapd,
+mirroring exit proofs, auto-refreshing — the way Amber keeps signing with its
+UI gone. The desktop keeps running the same bridge it runs today.
+
+**C1 — one core.** Everything that *decides* exists once: policy, SQL and
+migrations, the swap protocol, money paths, the exit engine, the views. Code
+that exists per platform is limited to **host glue**:
+
+- binding the storage engine,
+- HTTP ingress (how a UI request reaches the core),
+- process lifecycle (start, stop, restart, boot),
+- OS integrations (notifications, battery).
+
+A feature that would need a second implementation of core logic on one
+platform is dropped on that platform, not forked. (The user's rule: a
+fragmented core is unmaintainable for this codebase, so a port that needs
+one is abandoned even if it works.)
+
+Non-goals: iOS. Replacing Bun on the desktop or server. A new UI — the
+existing server-rendered pages are the UI on both hosts. Two live instances
+of one key (§8.4).
+
+## 2. Why this shape
+
+**Residency depends on who owns the JS runtime, not on the language.** Amber
+signs in the background because its signing code lives in Application scope,
+which a `specialUse` foreground service keeps alive (START_STICKY, boot
+receiver, battery exemption). cliprelay can't do the same: its TS lives in
+the WebView an Activity owns (wry's `WryActivity`), so it dies when that
+Activity does. The way through for TS is to give the WebView to the service
+instead.
+
+| option | verdict |
+|---|---|
+| **System WebView owned by a FGS, core in a module Worker** | **chosen.** Same TS, same npm graph as Bun; the browser-first SDK runs as-is; proven S1–S3 |
+| Embedded Node (nodejs-mobile) | stuck on Node 18; `@arkade-os/sdk` needs ≥ 22.13; upstream Node doesn't target Android |
+| Rewrite the core in Rust/Go (arkade rust-sdk / go-sdk exist) | arkswap-core is shared with arkswapd, so it's either two protocol implementations (breaks C1) or rewriting the server too; years of mainnet-hardened TS thrown away |
+| Activity-owned WebView (cliprelay's shape) | dies with the Activity — not resident |
+| QuickJS / Hermes embedding | no fetch, WebSocket, streams or OPFS; we'd be rebuilding a browser |
+
+## 3. What the spike proved
+
+Emulator API 36 (Android 16), WebView 133, then a real phone overnight
+(Galaxy S22+, Android 16 / One UI 8, WebView 158, 2026-12-04/05). Raw
+numbers: `spikes/android-host/README.md`.
+
+- **S1, residency.** Swiped away, screen off, forced deep Doze, with and
+  without battery exemption: every request answered (17/17, 16/16), and the
+  worker's 30 s timer fired every 30 s with no throttling. The renderer held
+  `oom_score_adj` 201 next to the service's 200, while another app's
+  default-policy renderer sat at 935 (cached). Recovery: renderer killed →
+  new WebView in 2 s. App process killed → START_STICKY restart in about 1 s.
+  Reinstall and reboot (UI never opened) → back on their own.
+- **S2, storage.** sqlite-wasm on OPFS (SAH pool VFS, synchronous API in the
+  worker). The renderer was killed 13 times while 2-statement transactions
+  ran every 20 ms; all 13 times `integrity_check` passed and the
+  rows-vs-counter invariant held, over 3,264 transactions. Data also
+  survived a reinstall.
+- **S3, SDK.** `@arkade-os/sdk` 0.5.11, configured as `initArkWallet` does,
+  booted in the worker against a mainnet arkd with a throwaway key: getInfo,
+  `Wallet.create`, address, balance, vtxos, `script/subscribe`, and the SSE
+  stream.
+- **Phone, overnight (Q-OEM, Q-BATTERY).** 11 h with the app swiped away
+  and the screen off, a request every 2 min to both relays: 330/330
+  answered, p50 1.49 s, p95 1.9 s, max 3.2 s. One process the whole night:
+  no restart, no renderer death. The phone sat in deep Doze for 5.4 h of
+  that, and the 162 requests sent then did no worse (p50 1.59 s, max 3.2 s).
+  The app was battery-exempt (the emulator showed exemption isn't what keeps
+  it answering). Reboot, unlock only: the service was up 2 minutes after
+  the kernel and caught a request sent 14 s before the worker existed.
+  batterystats charges the app 20.3 mAh for the 12 h (0.46 % of the
+  battery): 7.8 min of CPU, 5.4 MB in and 5.3 MB out over Wi-Fi. Deep-idle
+  drain was 2.1 %/h that night, against 1.7–2.7 %/h on the eight nights
+  before without the app. Timers slip, events don't (§8.5).
+- **Phone, quiet run (D-WS).** 31 h carried as usual, one request per
+  30 min, each to one relay in turn, so each socket sat idle an hour
+  between requests: 63/63 answered, p50 2.6 s, max 4.6 s. The extra second
+  over the overnight run is the idle radio waking. Six Wi-Fi ↔ cellular
+  handoffs. At every one, Chromium closed both sockets within 2 s of the
+  network change, and the subscriptions were back 6 s later. Sockets stayed
+  healthy on cellular for 2.6 h, 1.1 h and 5.5 h (11 requests in the last
+  stretch). A WebView update (158.0.8127.51 → .92) killed the app;
+  START_STICKY had it back in 2 s with the DB intact. Battery while out,
+  mostly on cellular: 6 mAh in 6.3 h, with the radio woken 76 times.
+
+**Not proven yet:**
+
+- Other OEMs' killers (**Q-OEM**). Samsung passed 2 days.
+- Power-loss durability (**Q-POWER**, §5.3).
+- Storage eviction (**Q-STORE**, §5.3).
+- Battery cost (**Q-BATTERY**).
+
+## 4. Architecture
+
+```
+Desktop / server (unchanged runtime)         Android (one app process + one renderer process)
+┌───────────────────────────────┐           ┌──────────────────────────────────────────────────┐
+│ bun  src/index.ts             │           │ HostService (FGS specialUse, START_STICKY)       │
+│   Platform{bun:sqlite file,   │           │  ├─ LoopbackServer 127.0.0.1:<eph>  ◄─── Activity│
+│        config.json, signals}  │           │  │     token cookie, HTTP/1.1, chunked │   WebView │
+│   core = createBridge(p)      │           │  │          ▲ WebMessagePort           │   (UI)    │
+│   Bun.serve({fetch: core.fetch})◄─ browser│  └─ WebView(appContext, renderer IMPORTANT)        │
+└───────────────────────────────┘           │       host.html ──► module Worker:                │
+                                            │         src/host/worker.ts                       │
+                                            │           Platform{WasmDb on OPFS, port ingress}  │
+                                            │           core = createBridge(p)   (same code)    │
+                                            └──────────────────────────────────────────────────┘
+```
+
+### 4.1 The core's contract
+
+The core is a library with one entry point; both hosts are thin. As built
+in P0:
+
+```ts
+// src/core.ts
+export async function createBridge(p: Platform): Promise<Bridge>
+
+export interface Bridge {
+  fetch(req: Request): Response | Promise<Response> // every UI route, incl. /events SSE
+  stop(): Promise<void>  // the old shutdown() minus web.stop and process.exit
+}
+
+export interface Platform {
+  config: Config                   // resolved by the host: configFrom(overrides)
+  readOverrides(): ConfigOverrides // the override file as it reads right now
+  openDb(): Db                     // sync, host pragmas set; createBridge runs initSchema
+  WebSocket: typeof WebSocket      // §7.2; desktop: PingableWebSocket
+}
+```
+
+`Config` carries what the core reads: network, Ark server, esplora, relays,
+and `httpBind`/`httpPort` for the CSRF/Host guards. It has no `dbPath`; a
+file path means something only to the desktop host, whose `BunConfig` adds
+it. `readOverrides()` is a function, not a value: before the split the
+desktop re-read data/config.json on every `/setup` render and every boot
+attempt, and it still does. After boot only the server pins are taken from
+it (`serverOverridesFrom`: `arkServerUrl` + the `lightning` block).
+
+A `notify?` hook for OS notifications is left for when a host needs one;
+the NIP-17 self-DM path needs nothing from the host.
+
+The desktop host is `src/index.ts` (the Dockerfile and package scripts keep
+their entry point) plus three files:
+
+- `src/host/bun_config.ts` — data/config.json discovery (cwd, then the repo
+  root), `dbPath` resolved against the file's directory;
+- `src/host/bun_db.ts` — `openBunDb` (mkdir, WAL, `synchronous=NORMAL`);
+  `openDatabase` adds `initSchema` for tests and scripts;
+- `src/host/bun_web.ts` — `Bun.serve({ fetch })` with `idleTimeout: 30`;
+  `startWebServer` puts the web app alone behind it for the HTTP tests.
+
+`src/index.ts` prints the banner, calls `createBridge`, and starts
+`Bun.serve` only after it resolves, so the web server still comes up after
+the first boot attempt, as before. On SIGINT/SIGTERM it stops the server,
+then the bridge, then exits.
+
+### 4.2 Everything that was not portable (inventory 2026-12-04, fixed in P0)
+
+| site | what | fix (P0) |
+|---|---|---|
+| `src/web/server.ts` | `Bun.serve({ routes })`, `req.params` | `createWebApp` → portable router (§6.1); Bun serves its `fetch` |
+| `src/web/server.ts` | `Response.redirect(path, 303)` ×17 | `seeOther(path)`: a relative `Location`, as written. The spec resolves `Response.redirect`'s URL against the current base; in the worker that is the worker script's origin, which would send the browser off the loopback UI. Found during P0, not in the first inventory |
+| 36 files | `import { Database } from 'bun:sqlite'` | `import type { Db }` (§5.1); Bun's class satisfies it, checked at compile time in `src/host/bun_db.ts` |
+| `src/db.ts` | `mkdirSync`, WAL/sync pragmas | `src/host/bun_db.ts`; the schema (`initSchema`) stays core |
+| `src/config.ts`, `src/defaults.ts` | `node:fs`, `node:path`, `process.cwd`, `import.meta.dir` | `src/host/bun_config.ts`; the core keeps `configFrom` and `serverOverridesFrom` |
+| `src/clink/zap.ts` | `createHash('sha256')` | `@noble/hashes/sha2.js` |
+| `packages/arkswap-core/src/script.ts` | `createHash('ripemd160')` | `@noble/hashes/legacy.js`. arkswapd shares this file; the output is byte-identical |
+| `packages/arkswap-core/src/chain/bitcoind.ts` | `Buffer.from(...).toString('base64')` | `@scure/base` base64 over UTF-8 bytes (`btoa` alone throws on a non-Latin-1 password); byte-identical to `Buffer`, lone surrogates included |
+| `packages/arkswap-core/src/polyfills.ts` | `eventsource` package | unchanged: guarded by `if (!g.EventSource)`, and workers have EventSource |
+| `src/nostr/ping_ws.ts` | Bun WebSocket `ping()` | the desktop host passes it as `Platform.WebSocket`; the worker passes the browser's (§7.2) |
+| `src/index.ts` | `process.on`, `process.exit` | stays in `src/index.ts`, now the Bun host |
+
+The scripts under `scripts/` are desktop CLIs and stay Bun; they import
+`src/host/bun_config.ts` and `src/host/bun_db.ts` directly.
+
+**Guard rail:** `test/unit/core_portable.test.ts` bundles `src/core.ts` with
+`Bun.build({ target: 'browser' })`. It fails on any `node:`, `bun:` or bare
+Node builtin the graph reaches, and names the importing file. It hooks
+module resolution instead of grepping the output. A browser build rejects
+`bun:*` by itself, but it silently swaps `node:crypto` for
+crypto-browserify (~900 KB) and `node:fs` for an empty stub, which leaves
+nothing in the output to grep.
+
+## 5. Storage
+
+### 5.1 `Db` — the bun:sqlite subset the core uses
+
+The core types its handle as `Db`, an interface listing exactly what the
+code calls:
+
+- `query(sql)` → statement with `.get/.all/.run`,
+- `exec` (runs every statement in the string, no binds),
+- `transaction(fn)` (returns a callable),
+- `close`.
+
+bun:sqlite's `Database.run` is not in the contract. Its signature does not
+fit a structural subset, and its one caller now uses `exec`, which is the
+same call in bun:sqlite.
+
+On Bun, `Database` satisfies `Db` structurally, so the desktop keeps the
+same driver and the same behavior. On Android, `WasmDb` implements `Db` over
+sqlite-wasm's oo1 API, which is synchronous like bun:sqlite. No `await`
+enters a single money path.
+
+The adapter must reproduce bun:sqlite's observable semantics:
+
+| behavior | bun:sqlite | WasmDb requirement |
+|---|---|---|
+| `.get()` with no row | `null` | `null` (sqlite-wasm returns `undefined`; normalize) |
+| `.run()` result | `{ changes, lastInsertRowid }` | same; 8 call sites read `.changes` / `.lastInsertRowid` |
+| `transaction(fn)` | returns a function; nested calls become SAVEPOINTs | same, savepoints included |
+| INTEGER columns | `number` (no `safeIntegers`) | `number`. A value beyond 2^53 **throws** instead of rounding silently. Unreachable for sats (21e14 < 2^53); msat totals above ~90k BTC would be the first to diverge, and those fail loudly |
+| BLOB | `Uint8Array` | `Uint8Array` |
+| binds | positional only; no `$name` binds anywhere in `src/` | positional only; an object bind throws, keeping the surface small |
+| `query()` caching | caches per SQL string | cache per SQL string, finalize all on `close()` |
+
+**Proof of sameness, not a promise of it.** `test/helpers/db.ts:13`
+(`openTempDb`) is the one place unit and integration tests open a database
+(the five `new Database(':memory:')` tests get moved onto it). The suite runs
+twice in CI: once on bun:sqlite, once on `WasmDb` in Bun with sqlite-wasm's
+in-memory/default VFS. A semantic gap in the adapter shows up as a red test
+on the same assertions that guard the desktop.
+
+### 5.2 The Android database
+
+- **VFS:** OPFS SAH pool, one pool directory, one connection. The core
+  already opens exactly one handle (`src/index.ts:55`). The CLI scripts that
+  open their own are desktop-only.
+- **Journal:** `DELETE`. The spike ran in this mode. WAL on the OPFS VFSes
+  is at best exclusive-lock-only, and we don't pursue it. With a rollback
+  journal, `synchronous=NORMAL` leaves a small chance of corruption
+  on power loss, so Android uses **`synchronous=FULL`**. Pragmas therefore
+  belong to `p.openDb()`; migrations stay core.
+- **Location:** the WebView profile inside the app's private storage
+  (`app_webview/`). It is cleared by "Clear storage" or uninstall, not by
+  "Clear cache". The manifest keeps `allowBackup="false"` so no cloud backup
+  copies the nsec.
+
+### 5.3 Durability questions
+
+- **Q-POWER.** A kill keeps the kernel page cache; a dead battery doesn't.
+  SQLite's guarantee rests on `xSync` → `FileSystemSyncAccessHandle.flush()`
+  → `fsync`. Plan: read Chromium's flush path and confirm it calls fsync,
+  then run one cold-cut test on the emulator. The emulator's disk cache
+  policy limits how much that test proves, so the source check is the
+  stronger evidence.
+- **Q-STORE.** Can Chromium's quota manager evict a WebView origin's OPFS
+  under disk pressure? Plan: call `navigator.storage.persist()` at boot and
+  log the result, then check the WebView quota policy in source. Mitigation
+  regardless of the answer: §5.4 export, plus a startup check that the
+  account row exists whenever the host's own marker file says setup was
+  completed. If storage vanished, the app says so loudly instead of
+  re-offering `/setup` as a fresh install.
+
+### 5.4 Export, import, recovery (core routes)
+
+On desktop the database is a file the operator can copy; on Android it is
+not reachable. The following are core routes, so both hosts get them:
+
+- **Export:** serialize the DB (`sqlite3_js_db_export` / pool `exportFile`;
+  Bun: the file bytes) as a download. The Android host turns the download
+  into a share-sheet or SAF save.
+- **Import at `/setup`:** restore a DB taken from another host. Since it is
+  a key migration, it is subject to §8.4.
+- **Recovery views:** `show-nsec` and `show-btc-key` become confirm-gated
+  pages. The scripts and the routes call one shared function; the formatting
+  logic is not copied.
+
+**Key at rest:** same as desktop — plaintext in the app-private DB.
+Keystore wrapping is deferred. It would put asynchronous, Kotlin-side
+crypto on the key path and buys nothing against the threat model the desktop
+already accepts (device compromise is out of scope).
+
+## 6. HTTP ingress — how the UI reaches the core
+
+### 6.1 One router for both hosts
+
+The routes table in `src/web/server.ts` (`createWebApp`) stays as it is.
+A ~150-line router (`src/web/router.ts`) turns it into `fetch(Request)`:
+
+- method maps,
+- `:param` segments into `req.params`,
+- the 404 fallback,
+- **Bun's precedence: a static route beats a param route of the same
+  shape.** This is load-bearing here: `/exit/dest/verify` and
+  `/exit/dest/clear` have the same shape as `/exit/:txid/:vout`, and
+  `/connections/new` as `/connections/:id`.
+
+`test/unit/router.test.ts` does not restate Bun's rules. It runs the real
+table through Bun's native `routes` and through the router side by side,
+with probe handlers, and compares every answer:
+
+- paths: each route with its params filled; each param filled with every
+  literal at the same depth elsewhere (that is where precedence decides);
+  encoded params (`%2F`, `%20`, UTF-8); trailing-slash, empty-segment and
+  case variants;
+- methods: GET, POST, HEAD, PUT, DELETE, OPTIONS.
+
+Breaking HEAD→GET or the precedence order makes it fail. It also showed
+these Bun behaviors, now written in `src/web/router.ts`'s header:
+
+- matching is per method: `GET /exit/dest/verify` lands on
+  `/exit/:txid/:vout`, because the static route only has POST;
+- HEAD uses the GET handler;
+- params are decoded per segment, and an empty segment never matches.
+
+One difference stays. Bun's native router matched the raw request target;
+the router matches the parsed URL's pathname. They differ only for
+dot-segments, which browsers resolve before sending.
+
+Bun then runs `Bun.serve({ fetch: core.fetch })`. The desktop dispatches
+through the same router the phone does, so the router is exercised every
+day.
+
+### 6.2 Android transport: loopback HTTP → WebMessagePort → worker
+
+- `LoopbackServer` (Kotlin, in the service) listens on `127.0.0.1` on an
+  ephemeral port. It speaks just enough HTTP/1.1 for one local client:
+  content-length bodies, chunked responses, keep-alive.
+- Each request travels to the worker as head (method, URL, headers) plus a
+  body `ArrayBuffer`. It goes over a `WebMessagePort`: Kotlin creates the
+  channel and posts one end to the page, and the page transfers it to the
+  worker.
+- The worker builds a `Request`, calls `core.fetch`, and streams the
+  response head and body chunks back. The `/events` SSE is just a long body.
+- The core is unaware of any of this; Kotlin knows nothing about routes.
+
+Authentication is required because any app on the device can connect to a
+loopback port:
+
+- On every service start the service mints a random token.
+- The Activity sets it as an `HttpOnly; SameSite=Strict` cookie through
+  `CookieManager` before `loadUrl`.
+- `LoopbackServer` answers 403 to anything without the cookie, before
+  forwarding.
+- The core's own guards still apply on top: loopback `Host`, and the Origin
+  port must equal `p.http.port`, which the host sets to the ephemeral port
+  (`src/web/server.ts:234-244`).
+
+Rejected alternatives:
+
+- `shouldInterceptRequest` in the UI WebView: it has no request bodies, so
+  every POST form breaks.
+- A Service Worker plus BroadcastChannel: the SW lifetime fights the
+  long-lived `/events` stream.
+- Letting the UI navigate the core's own page: a dedicated worker dies with
+  its document.
+
+**Spike S4, before building on this:**
+
+- Is a native-created port transferable to a worker? Fallback: the page
+  relays messages — one hop, same code.
+- SSE through the pipe for an hour.
+- A 1 MB POST.
+- Ten concurrent requests.
+- A cold Activity open while the core is still booting (`/setup` and
+  degraded pages must render).
+
+## 7. Network inside the worker
+
+### 7.1 Outbound HTTP and CORS
+
+The worker's origin is `https://appassets.androidplatform.net`, so every
+cross-origin fetch needs CORS. The bridge does no LNURL — the CLINK offer is
+Nostr-native — so the set of servers is small:
+
+| server | today | needed |
+|---|---|---|
+| any stock arkd | sends `ACAO: *` itself (`arkd internal/interface/grpc/service.go:703,710`) | nothing |
+| our `ark.` | VPS nginx hides arkd's header and pins the retired `wallet.` origin | **ops:** drop the override (back to arkd's `*`) |
+| arkswapd (`swap.`) | no CORS | **code:** `ACAO: *` in arkswapd. It's a public, credential-less API, so a wildcard has nothing ambient to expose |
+| esplora (mempool.space) | `ACAO: *` | nothing |
+| an operator-pinned ASP/esplora | their policy | documented requirement; `/setup` surfaces a CORS failure as such, not as "server down" |
+
+Both ops items are production changes and are done only with the user's
+go-ahead (P3).
+
+### 7.2 WebSockets and liveness — D-WS
+
+Nostr relays and arkswapd's push ws need no CORS. **Liveness differs between
+hosts:**
+
+- Bun's WebSocket has `ping()`. `PingableWebSocket` (`src/nostr/ping_ws.ts`)
+  makes nostr-tools send protocol pings, which matters because one relay
+  stopped answering EOSE.
+- A browser WebSocket has no ping API. In the worker, nostr-tools falls back
+  to REQ/EOSE probes. That reopens the non-EOSE-relay failure, and the SDK's
+  SSE and arkswapd's ws have no probe at all.
+- On mobile, NAT, handoffs and radio sleep can leave a socket half-open. A
+  half-open socket never fires `onclose`, and our recovery (`persistent_sub`
+  + relay gate) keys on `onclose`.
+
+The two options were:
+
+- **(a)** Keep the browser WebSocket and accept the REQ/EOSE fallback.
+- **(b)** A host-provided WebSocket: OkHttp with `pingInterval` (Amber's
+  90 s), handed to the worker as a `WebSocket`-shaped class over the port.
+
+**Decided (2026-12-06): (a).** The phone data (§3) settled it.
+
+- The common mobile case, a network handoff, didn't leave a half-open
+  socket once. Chromium closes every socket on a default-network change, so
+  `onclose` fires and `persistent_sub` plus the relay gate recover on their
+  own. That happened at 6 of 6 handoffs.
+- Idle sockets on a carrier network survived hours (5.5 h, two relays) with
+  no client-side liveness at all. The spike ran without `enablePing`.
+
+So no host WebSocket. The core keeps `enablePing: true` on both hosts. In
+the worker that becomes nostr-tools' dummy-REQ/EOSE probe every 29 s per
+relay. It catches what's left: a path that dies without a network change.
+The probe's battery cost is measured with the real core in P5. If it is too
+costly, the fix is the probe interval, as one value for both hosts, not a
+platform fork. Relays that don't answer EOSE stay out of the defaults.
+(b) is not built.
+
+The SDK's SSE still gets an idle-read watchdog. That is core code: no bytes
+for N minutes → abort, and let the SDK reconnect. arkswapd's push ws needs
+nothing. It is only an accelerator, and the 30 s reconciler is the backstop.
+
+### 7.3 Network changes
+
+Nothing to add. Chromium already closes the sockets when the default
+network changes, and the core's existing recovery takes it from there. In
+the quiet run the subscriptions were back 6 s after each handoff. The gate
+was at its first 5 s step, because a connection that holds 60 s resets the
+count. An earlier draft had the host forward `NetworkCallback` as a hint to
+reset the backoff. Dropped: the data shows no wait for it to shorten. The
+relay gate's anti-hammering rule (the reason for the 2026-10 IP blocks)
+stays core and unchanged.
+
+## 8. Lifecycle
+
+### 8.1 Android residency recipe (as proven in the spike)
+
+- `foregroundServiceType="specialUse"`:
+  - `dataSync` has Android 15's 6-hours-per-24 cap, and Android 15 bars it
+    from starting at BOOT_COMPLETED.
+  - `specialUse` has neither restriction.
+- `START_STICKY`; `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` receivers.
+- A battery-exemption request (Doze doesn't need it, since FGS processes keep
+  network; it's insurance against OEM killers).
+- The WebView is created from the application context with
+  `setRendererPriorityPolicy(IMPORTANT, false)`.
+- `onRenderProcessGone` → `true` and recreate.
+- An ongoing low-importance notification, required for an FGS. It shows
+  liveness only, never amounts.
+
+### 8.2 Kills are routine
+
+Android ends processes with SIGKILL and no teardown, far more often than a
+desktop does. That is already the core's design assumption on money paths:
+
+- pending rows (`LnSendUnresolved`),
+- `reconcileAtomicSendRows` at boot (M1),
+- the receive VHTLC vaulted before the preimage leaves,
+- the `exit_ops` table.
+
+Android raises the frequency, not the requirement.
+
+Added test: a **kill-storm drill** on regtest — the existing atomic drills
+with `kill -9` injected at random points, and every invariant checked after
+each restart. Graceful stop (`onDestroy`) sends `shutdown` over the port;
+`core.stop()` gets a deadline, and a missed deadline is just another kill.
+
+### 8.3 Reboot
+
+On a device with a lock-screen PIN, BOOT_COMPLETED arrives after the first
+unlock, because app data is credential-encrypted. Accepted. Direct boot is
+not attempted: the nsec must not move to device-encrypted storage.
+
+### 8.4 One live instance per key
+
+Two hosts on one nsec both answer NWC and both refresh, which means racing
+settlements and double-answered requests. Rule: one live instance per key;
+the UI says so on the export and import screens. Migrating = export → import
+→ stop the old. No cross-device lease protocol; this is the operator's
+responsibility, like running two copies today.
+
+### 8.5 Timers slip, events don't
+
+Nothing holds a wake lock, so in deep Doze the CPU sleeps between network
+wake-ups and a JS timer fires at the next wake. On the phone, the spike's
+30 s beat ran 30–69 s apart (973 beats in 11 h out of 1,320 scheduled),
+while every request was answered in under 3.3 s. The core's periodic work
+(the 30 s swap reconciler, the 60 s boarding watcher, the SDK's polls,
+auto-refresh) must already treat its interval as "at least". The core
+needs no change for this. Nothing time-critical runs on a minute scale:
+swap windows are hours and blocks. A wake lock or exact alarm is not
+added for timers.
+
+## 9. Desktop
+
+The runtime is unchanged: Bun plus the browser on loopback. The only
+visible change is the indirection (`createBridge` + router). Desktop
+packaging (tray, autostart, single binary) is outside this epic and needs no
+core change.
+
+## 10. Build and distribution
+
+- One repo, one `node_modules`. The single-instance `overrides` for the
+  SDK's crypto pins apply to the worker bundle too, because it is built from
+  the same tree.
+- `bun build src/host/worker.ts --target browser` produces the bundle, plus
+  `sqlite3.wasm`, into the app's assets. The builtin tripwire (§4.2) runs
+  in the unit suite, before this step.
+- `android/` holds the Gradle project; the Kotlin is ~4 files
+  (`HostService`, `LoopbackServer`, `MainActivity`, `BootReceiver`).
+- Distribution: signed APK sideload first, then zapstore (as cliprelay
+  ships). Google Play would need a `specialUse` justification review
+  (**Q-POLICY**), and is not a goal.
+
+## 11. Plan
+
+Each phase ends green or the epic stops there.
+
+| phase | work | exit criteria |
+|---|---|---|
+| **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, base64, config/fs/signals into the Bun host (`src/index.ts` + `src/host/bun_*.ts`) | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
+| **P1** WasmDb | adapter + dual-run suite | full suite green on both drivers |
+| **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
+| **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |
+| **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |
+| **P5** soak | user's phone, mainnet, small amounts, a week | no missed NWC/CLINK request attributable to the host; battery cost recorded |
+
+## 12. Risks and open questions
+
+- **Q-OEM** — Samsung or other OEM "sleeping apps" kill or freeze a FGS app.
+  Samsung S22+ / One UI 8: no kill or freeze in 11 h swiped away, through
+  5.4 h of deep Doze, battery-exempt (§3). Other OEMs are untested. If one
+  hits it: guide the user to exempt the app. A design change can't fix an
+  OEM that ignores the platform contract.
+- **D-WS** — half-open sockets on mobile. Decided (a), with no host
+  WebSocket (§7.2).
+- **Q-POWER / Q-STORE** — §5.3.
+- **Q-BATTERY** — always-on sockets (2–4 relays, arkd SSE, arkswapd ws). Amber
+  carries a similar load. The spike's load (2 relays, 330 requests, a DB
+  write every 30 s) cost 20.3 mAh in 12 h, inside night-to-night noise, and
+  6 mAh in 6.3 h out on cellular (§3). The real core adds the SSE, the ws,
+  more relays and the 29 s probes (§7.2). Re-measure in P5.
+- **Q-POLICY** — Play `specialUse` review. Irrelevant for sideload or
+  zapstore.
+- **WebView updates** — a WebView package update kills the app process;
+  START_STICKY brings it back (same path as a kill). Seen on the phone:
+  back 2 s after the update. The WebView version is
+  outside our control: the floor is Chrome ≥ 102 for sync access handles,
+  and the host refuses to start the core below it with a clear message.
+- **Accepted limits** (same as an offline desktop bridge):
+  - A phone with no network misses ephemeral NWC/CLINK requests. Relays
+    don't keep kinds 20000–29999, except briefly on some (nos.lol held one
+    14 s for the rebooting phone). Clients retry or time out.
+  - An LN receive needs the device reachable within the swap's timing
+    window (PROTOCOL.md R-rules). Being resident is exactly what makes that
+    hold.
+  - After a reboot, nothing runs until the first unlock.

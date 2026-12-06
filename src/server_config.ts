@@ -1,8 +1,8 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { RestArkProvider } from '@arkade-os/sdk'
 import * as defaults from './defaults'
 import type { Network } from './defaults'
-import { readServerOverrides, type ServerOverrides } from './config'
+import type { ServerOverrides } from './config'
 
 // bridge_server (migration v4, arkswapd_url v7): the Ark server (arkd) and its
 // Lightning swap server (arkswapd), chosen once at the first /setup and then
@@ -31,7 +31,7 @@ interface Row {
 }
 
 /** The fresh-start row, or null before the first /setup writes it. */
-export function getServerRow(db: Database): ServerSet | null {
+export function getServerRow(db: Db): ServerSet | null {
   const row = db
     .query<Row, []>('SELECT ark_url, arkswapd_url FROM bridge_server WHERE id = 1')
     .get()
@@ -40,7 +40,7 @@ export function getServerRow(db: Database): ServerSet | null {
 }
 
 /** Write the single row (id=1). Upsert so a grandfather backfill is idempotent. */
-export function setServerRow(db: Database, set: ServerSet): void {
+export function setServerRow(db: Db, set: ServerSet): void {
   db.query(
     `INSERT INTO bridge_server (id, ark_url, boltz_url, arkswapd_url, created_at)
      VALUES (1, ?, '', ?, ?)
@@ -51,7 +51,7 @@ export function setServerRow(db: Database, set: ServerSet): void {
 }
 
 /** Remove the row — the rollback half of a failed /setup (with the account). */
-export function clearServerRow(db: Database): void {
+export function clearServerRow(db: Db): void {
   db.query('DELETE FROM bridge_server WHERE id = 1').run()
 }
 
@@ -85,7 +85,7 @@ export function effectiveServerSet(row: ServerSet | null, override: ServerOverri
  * rather than hidden. The override is a parameter so the precedence is
  * unit-testable without a file.
  */
-export function resolveServerSet(db: Database, override: ServerOverrides = readServerOverrides()): ServerSet {
+export function resolveServerSet(db: Db, override: ServerOverrides): ServerSet {
   const row = getServerRow(db)
   if (row && override.arkServerUrl && override.arkServerUrl !== row.arkServerUrl) {
     console.warn(

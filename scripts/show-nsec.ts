@@ -16,7 +16,7 @@ import { Database } from 'bun:sqlite'
 import { nip19 } from 'nostr-tools'
 import { getPublicKey } from 'nostr-tools/pure'
 import { hexToBytes } from 'nostr-tools/utils'
-import { loadConfig } from '../src/config'
+import { loadConfig } from '../src/host/bun_config'
 
 const dbPath = process.argv[2] ? resolve(process.argv[2]) : loadConfig().dbPath
 if (!existsSync(dbPath)) {

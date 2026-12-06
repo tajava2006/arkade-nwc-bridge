@@ -1,11 +1,11 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 
 import { NwcError } from '../lib/errors'
 import { transactionRowToNwc, type TransactionRow } from '../lib/transaction'
 import type { Connection } from '../nostr/connections'
 
 export interface LookupInvoiceDeps {
-  db: Database
+  db: Db
   conn: Connection
 }
 

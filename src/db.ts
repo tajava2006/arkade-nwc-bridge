@@ -1,6 +1,36 @@
-import { Database } from 'bun:sqlite'
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+// The database handle the core sees (APP_DESIGN.md §5.1): exactly the part of
+// bun:sqlite the code calls, so a host can hand in any driver with the same
+// observable behavior. bun:sqlite's Database satisfies it structurally — the
+// desktop keeps its driver; src/host/bun_db.ts asserts that at compile time.
+// Positional binds only (nothing in src/ binds by name), so an adapter needn't
+// carry bun:sqlite's named-parameter rules.
+export type SqlValue = string | number | bigint | boolean | null | Uint8Array
+
+export interface RunResult {
+  changes: number
+  lastInsertRowid: number | bigint
+}
+
+export interface DbStatement<R, P extends unknown[]> {
+  /** null, never undefined, when there is no row. */
+  get(...params: P): R | null
+  all(...params: P): R[]
+  run(...params: P): RunResult
+}
+
+export interface Db {
+  /** Prepared and cached per SQL string, like bun:sqlite's query(). */
+  // The conditional is spelled exactly as bun:sqlite spells it: TypeScript
+  // compares unresolved conditional types by shape, so any other spelling
+  // breaks the structural match.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  query<R, P extends SqlValue | SqlValue[] = SqlValue[]>(sql: string): DbStatement<R, P extends any[] ? P : [P]>
+  /** Runs every statement in the string; no binds (bun:sqlite's run is the same call). */
+  exec(sql: string): void
+  /** Returns a callable; a nested call runs as a SAVEPOINT. */
+  transaction<A extends unknown[], T>(fn: (...args: A) => T): (...args: A) => T
+  close(): void
+}
 
 // Each migration is applied in order, exactly once. Append-only — never edit a
 // previous entry's SQL, even to fix a typo, or older databases will diverge.
@@ -441,13 +471,13 @@ const MIGRATIONS: readonly Migration[] = [
   },
 ]
 
-export function openDatabase(path: string): Database {
-  mkdirSync(dirname(path), { recursive: true })
-
-  const db = new Database(path, { create: true })
-  db.exec('PRAGMA journal_mode = WAL')
+/**
+ * Bring a freshly opened handle up to this build's schema. The host opens the
+ * file and sets the journal/sync pragmas (they depend on the storage engine —
+ * §5.2); everything that decides what the data means stays here.
+ */
+export function initSchema(db: Db): void {
   db.exec('PRAGMA foreign_keys = ON')
-  db.exec('PRAGMA synchronous = NORMAL')
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -458,10 +488,9 @@ export function openDatabase(path: string): Database {
   `)
 
   applyMigrations(db)
-  return db
 }
 
-function applyMigrations(db: Database): void {
+function applyMigrations(db: Db): void {
   const appliedQuery = db.query<{ version: number }, []>(
     'SELECT version FROM schema_migrations ORDER BY version',
   )

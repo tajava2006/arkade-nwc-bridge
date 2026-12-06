@@ -28,7 +28,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { RestIndexerProvider, type ChainTx } from '@arkade-os/sdk'
-import { loadConfig } from '../src/config'
+import { loadConfig, readServerOverrides } from '../src/host/bun_config'
 import { resolveServerSet } from '../src/server_config'
 import { listVaultVtxos } from '../src/exit/vault'
 import { danglingEntries } from '../src/exit/chain_order'
@@ -55,7 +55,7 @@ try {
 
 // Same resolution order the bridge itself uses (config.json > row > defaults),
 // so this talks to the ASP the vault was actually built against.
-const arkUrl = flag('--url') ?? resolveServerSet(db).arkServerUrl
+const arkUrl = flag('--url') ?? resolveServerSet(db, readServerOverrides()).arkServerUrl
 const only = flag('--outpoint')
 const indexer = new RestIndexerProvider(arkUrl)
 

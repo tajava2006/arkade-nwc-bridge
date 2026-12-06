@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { SimplePool } from 'nostr-tools/pool'
 import { finalizeEvent, getPublicKey, type EventTemplate, type NostrEvent } from 'nostr-tools/pure'
 import type { Wallet } from '@arkade-os/sdk'
@@ -72,7 +72,7 @@ export interface OfferService {
 
 export interface OfferServiceDeps {
   pool: SimplePool
-  db: Database
+  db: Db
   /** Account secret — same key the Ark wallet uses; signs/decrypts offers. */
   secretKey: Uint8Array
   outbox: OutboxWatcher
@@ -84,11 +84,11 @@ export interface OfferServiceDeps {
   arkServerUrl: string
 }
 
-function loadStoredNoffer(db: Database): string | null {
+function loadStoredNoffer(db: Db): string | null {
   return db.query<{ noffer: string }, []>('SELECT noffer FROM clink_offer WHERE id = 1').get()?.noffer ?? null
 }
 
-function saveNoffer(db: Database, noffer: string): void {
+function saveNoffer(db: Db, noffer: string): void {
   db.query(
     `INSERT INTO clink_offer (id, noffer, created_at) VALUES (1, ?, ?)
      ON CONFLICT(id) DO UPDATE SET noffer = excluded.noffer, created_at = excluded.created_at`,
@@ -180,7 +180,7 @@ export function startOfferService(deps: OfferServiceDeps): OfferService {
 
 interface HandlerCtx {
   pool: SimplePool
-  db: Database
+  db: Db
   secretKey: Uint8Array
   wallet: Wallet
   arkswapdUrl?: string
@@ -392,7 +392,7 @@ const ACK_TTL_SECONDS = 24 * 60 * 60
  */
 export async function reconcileClinkAcks(deps: {
   pool: SimplePool
-  db: Database
+  db: Db
   secretKey: Uint8Array
   notify?: NotifyFn
 }): Promise<void> {
@@ -432,7 +432,7 @@ const acksInFlight = new Map<string, Promise<boolean>>()
  * run instead.
  */
 export function sendClinkAck(
-  deps: { pool: SimplePool; db: Database; secretKey: Uint8Array; notify?: NotifyFn },
+  deps: { pool: SimplePool; db: Db; secretKey: Uint8Array; notify?: NotifyFn },
   paymentHash: string,
 ): Promise<boolean> {
   const running = acksInFlight.get(paymentHash)
@@ -443,7 +443,7 @@ export function sendClinkAck(
 }
 
 async function ackOnce(
-  deps: { pool: SimplePool; db: Database; secretKey: Uint8Array; notify?: NotifyFn },
+  deps: { pool: SimplePool; db: Db; secretKey: Uint8Array; notify?: NotifyFn },
   paymentHash: string,
 ): Promise<boolean> {
   const row = deps.db

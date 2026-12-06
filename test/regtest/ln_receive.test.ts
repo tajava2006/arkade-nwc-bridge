@@ -15,7 +15,7 @@ import {
   SingleKey,
   Wallet,
 } from '@arkade-os/sdk'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { handleMakeInvoice } from '../../src/handlers/make_invoice'
 import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { createConnection, type Connection } from '../../src/nostr/connections'

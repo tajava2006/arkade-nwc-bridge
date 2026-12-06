@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { base64, hex } from '@scure/base'
 import {
   ChainTxType,
@@ -86,7 +86,7 @@ function finalizedVsize(type: ChainTxType, psbtB64: string): number {
 }
 
 /** finalized vsize of one stored proof tx; null when it's missing or undecodable */
-export function storedTxVsize(db: Database, txid: string, type: ChainTxType): number | null {
+export function storedTxVsize(db: Db, txid: string, type: ChainTxType): number | null {
   const psbt = getProofPsbts(db, [txid]).get(txid)
   if (!psbt) return null
   try {
@@ -126,7 +126,7 @@ function sweepVbOf(tapTreeHex: string): number {
 }
 
 export function estimateExit(
-  db: Database,
+  db: Db,
   txid: string,
   vout: number,
   feeRateSatVb: number,

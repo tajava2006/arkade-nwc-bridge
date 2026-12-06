@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { hex } from '@scure/base'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { randomBytes } from '@noble/hashes/utils.js'
@@ -59,7 +59,7 @@ export interface AtomicReceiveDeps {
   identity: Identity
   /** ASP (arkd) REST base. */
   arkServerUrl: string
-  db: Database
+  db: Db
   /** arkswapd's API base (no /v2 suffix). */
   arkswapdUrl: string
   /** Operator DM sink — fire-and-forget, never awaited on the swap path. */

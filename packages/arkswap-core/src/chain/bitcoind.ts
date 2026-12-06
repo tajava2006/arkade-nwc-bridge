@@ -1,4 +1,4 @@
-import { hex } from '@scure/base'
+import { base64, hex } from '@scure/base'
 import type { Coin, ExplorerTransaction, OnchainProvider } from '@arkade-os/sdk'
 
 // The SDK's OnchainProvider over our own bitcoind's JSON-RPC, so the unroll /
@@ -48,7 +48,9 @@ export class BitcoindRpc {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        authorization: `Basic ${Buffer.from(`${this.cfg.user}:${this.cfg.password}`).toString('base64')}`,
+        // UTF-8 then base64, byte-for-byte what Buffer did; no Buffer, since
+        // arkswap-core's index pulls this file into the app's browser worker too.
+        authorization: `Basic ${base64.encode(new TextEncoder().encode(`${this.cfg.user}:${this.cfg.password}`))}`,
       },
       body: JSON.stringify({ jsonrpc: '1.0', id: ++this.id, method, params }),
       signal: AbortSignal.timeout(this.cfg.timeoutMs ?? 120_000),

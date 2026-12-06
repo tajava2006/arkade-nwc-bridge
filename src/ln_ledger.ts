@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { SqliteAtomicSwapRepository, SwapDirection } from './atomic'
 
 // The NWC ledger side of Lightning sends. Two writers can settle the same
@@ -19,7 +19,7 @@ const matchSql = (m: OutgoingMatch): [string, string[]] => ['request_event_id = 
  * whether THIS call flipped a row.
  */
 export function settleOutgoing(
-  db: Database,
+  db: Db,
   match: OutgoingMatch,
   r: { preimage: string; paidSats: number; swapId: string },
 ): boolean {
@@ -49,7 +49,7 @@ export function settleOutgoing(
   })()
 }
 
-export function failOutgoing(db: Database, match: OutgoingMatch, error: string): boolean {
+export function failOutgoing(db: Db, match: OutgoingMatch, error: string): boolean {
   const [where, args] = matchSql(match)
   return (
     db
@@ -71,7 +71,7 @@ export function failOutgoing(db: Database, match: OutgoingMatch, error: string):
  * budget counter in the same transaction as the flip, changes-gated so a
  * re-entrant pass never double-counts.
  */
-export function reconcileAtomicSendRows(db: Database): void {
+export function reconcileAtomicSendRows(db: Db): void {
   const now = Math.floor(Date.now() / 1000)
   const outgoing = db
     .query<{ id: number; payment_hash: string; amount_msat: number }, []>(

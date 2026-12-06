@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { decodeInvoice } from '../lib/bolt11'
 import type { Wallet } from '@arkade-os/sdk'
 
@@ -14,7 +14,7 @@ import type { NotifyFn } from '../nostr/notifier'
 export interface PayInvoiceDeps {
   /** Undefined when no Lightning rails are configured (Ark-only bridge). */
   lightning?: LightningRails
-  db: Database
+  db: Db
   conn: Connection
   eventId: string
   wallet: Wallet

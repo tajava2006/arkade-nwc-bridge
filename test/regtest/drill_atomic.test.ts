@@ -32,7 +32,7 @@ import {
 } from '../../src/atomic'
 import { driveAtomicReceive, issueAtomicReceive } from '../../src/atomic/receive'
 import { resumeAtomicSends } from '../../src/atomic/send'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { LnSendUnresolved, sendLightning } from '../../src/ln_send'
 import { ArkSigner, hrpOf } from '../../packages/arkswapd/ark/signer'

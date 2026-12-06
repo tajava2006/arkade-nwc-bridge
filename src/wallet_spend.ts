@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { isSubdust, type OperatorInfo, type ExtendedVirtualCoin, type Wallet } from '@arkade-os/sdk'
 import { selectSpendInputs } from 'arkswap-core'
 import { makeExitCostOracle } from './exit/cost_oracle'
@@ -47,7 +47,7 @@ export const HOT_POCKET_COUNT = 3
 
 export interface SpendDeps {
   wallet: Wallet
-  db: Database
+  db: Db
   /** arkd getInfo — `dust` sizes the change guard, `deprecatedSigners` gates explicit selection. */
   arkInfo: Pick<OperatorInfo, 'dust' | 'deprecatedSigners'>
 }

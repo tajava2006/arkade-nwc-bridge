@@ -10,12 +10,14 @@ schema rationale, footguns); this file is just the orientation.
 
 ```
 src/
-  defaults.ts                — static config (network, ASP, http bind/port,
-                               db path) + OUTBOX_FALLBACK_PUBKEY,
+  defaults.ts                — static config (network, ASP, http bind/port)
+                               + OUTBOX_FALLBACK_PUBKEY,
                                OUTBOX_BOOTSTRAP_RELAYS, NWC_RELAYS_FALLBACK.
                                No env vars
-  config.ts                  — thin wrapper over defaults (no relay list —
-                               the outbox watcher owns that now)
+  config.ts                  — Config + configFrom(overrides) over
+                               defaults, serverOverridesFrom (the server
+                               pins). Reading the override file is the
+                               host's (host/bun_config.ts)
   account.ts                 — accounts table CRUD (loadAccount /
                                createAccount / parseNsecInput / generate)
   server_config.ts           — bridge_server single-row CRUD +
@@ -24,7 +26,10 @@ src/
                                start Ark server + arkswapd pair, then
                                immutable; checkSwapPairing compares the
                                Ark signer key arkswapd serves
-  db.ts                      — bun:sqlite + WAL + append-only MIGRATIONS
+  db.ts                      — the Db contract (a bun:sqlite subset the
+                               core types against) + initSchema +
+                               append-only MIGRATIONS. Opening a file is
+                               the host's (host/bun_db.ts)
   history.ts                 — unified wallet-history ledger (HISTORY_DESIGN.md):
                                one row per money event on every rail; mirrored
                                kinds (nwc_ln ← transactions, offboard ←
@@ -88,10 +93,19 @@ src/
                                URL derived from the arkswapd URL
   polyfills.ts               — @noble/curves + @scure/btc-signer ESM warming
                                (bun async-ESM require trap) + EventSource shim
-  index.ts                   — three-mode boot (setup / ready / degraded);
+  core.ts                    — createBridge(platform) → { fetch, stop }:
+                               three-mode boot (setup / ready / degraded);
                                owns the shared SimplePool + relay-status
                                dispatch + gated relay watchdog + the exit
-                               engine + proof-sync; SIGINT/SIGTERM teardown
+                               engine + proof-sync. Runs unchanged in the
+                               Android WebView worker (APP_DESIGN.md) — no
+                               Bun/Node builtins (test/unit/core_portable)
+  index.ts                   — the desktop host: banner, createBridge,
+                               Bun.serve, SIGINT/SIGTERM teardown
+  host/                      — the desktop host's glue: bun_config.ts
+                               (data/config.json discovery, dbPath),
+                               bun_db.ts (bun:sqlite file + WAL), bun_web.ts
+                               (Bun.serve over the core's fetch)
   nostr/
     connections.ts           — connections table CRUD + URI builder;
                                Connection.relays persisted per row
@@ -117,7 +131,7 @@ src/
                                NOTIFY_KINDS is the per-category toggle seam
                                (all on today; `enabled` dep for a future
                                settings surface). Hook sites thread the
-                               stable `notify` forwarder from index.ts
+                               stable `notify` forwarder from core.ts
     publish.ts               — shared best-effort publishToRelays (allSettled,
                                per-relay warn, never throws)
     relay_gate.ts            — the one place that decides whether a NEW
@@ -165,10 +179,14 @@ src/
                                sendTo / broadcast / ping / closeAll
     transaction.ts           — TransactionRow + NIP-47 mapping
   web/
-    server.ts                — Bun.serve routes; AppState (setup|ready|
+    server.ts                — createWebApp: the route table + guards →
+                               fetch(Request); AppState (setup|ready|
                                degraded) carries wallet/swaps/nostr/caches +
                                exitEngine/proofSync; /events opens an SSE
                                stream per browser tab; loopback only
+    router.ts                — the route table → fetch, same dispatch as
+                               Bun's native routes (test/unit/router.test.ts
+                               compares the two); seeOther = relative 303
     qr.ts                    — `qr` package wrapper (SVG)
     views/                   — server-rendered pages incl. setup.ts,
                                degraded.ts, exit.ts + exit_detail.ts;
@@ -245,7 +263,7 @@ row exists. Logs go to stdout; when running in background pipe to
   `NostrService.registerConnection` / `unregisterConnection` via
   its narrow interface. Don't reach into pool/handler internals
   from web code.
-- **Shared SimplePool.** `index.ts` constructs `new SimplePool({
+- **Shared SimplePool.** `core.ts` constructs `new SimplePool({
   enablePing: true })` and hands it to both
   the outbox watcher and the nostr service. Don't construct a
   second pool in a subsystem — `listConnectionStatus` must stay the
@@ -259,7 +277,7 @@ row exists. Logs go to stdout; when running in background pipe to
   `incoming|outgoing` type vocabulary are what keep NIP-47 responses
   clean. (`wallet.getTransactionHistory()` stays banned: full recompute
   per call, no pagination — the old ark-side tab was removed for that.)
-- **Live UI = SSE fragments.** Pool callbacks fire in `index.ts` and
+- **Live UI = SSE fragments.** Pool callbacks fire in `core.ts` and
   dispatch named events through `SseHub` (`outbox-update`,
   `connection-update`, `balance-status`). Layout
   JS swaps `innerHTML` on `[data-outbox-panel]` /
@@ -276,7 +294,7 @@ row exists. Logs go to stdout; when running in background pipe to
   Don't reintroduce `.env` parsing — it was deliberately removed so the
   bridge is "clone + `bun run dev`" with no setup ritual. The one
   opt-in override is `./data/config.json` (loaded by
-  [`src/config.ts`](src/config.ts)) for the docker deployment case —
+  [`src/host/bun_config.ts`](src/host/bun_config.ts)) for the docker deployment case —
   any `Config` field present overrides the matching default, missing
   fields fall through. For **the Ark server and arkswapd** the runtime value is
   `resolveServerSet` ([`src/server_config.ts`](src/server_config.ts)):
@@ -290,9 +308,10 @@ row exists. Logs go to stdout; when running in background pipe to
   into the repo. `nostrRelays` in the same
   file replaces OUTBOX_BOOTSTRAP_RELAYS + NWC_RELAYS_FALLBACK (private
   relay / regtest): the bridge then opens no other relay.
-- **Two-phase boot.** [`src/index.ts`](src/index.ts) starts the web
-  server first, then either calls `bootReady` immediately (account
-  exists) or waits for POST `/setup` to call it. Don't reorder this
+- **Two-phase boot.** [`src/core.ts`](src/core.ts) either calls
+  `bootReady` at once (account exists — a failure degrades, never throws,
+  and the web app comes up after that first attempt) or brings the web app
+  up in setup mode and waits for POST `/setup` to call it. Don't reorder this
   to "wallet first" — there's no nsec (nor a chosen Ark server) to hand
   the wallet until setup completes. `bootReady` resolves the server set from
   the `bridge_server` row at entry (not at process start — the row
@@ -414,13 +433,13 @@ row exists. Logs go to stdout; when running in background pipe to
 - *UI change* → [`src/web/views/`](src/web/views/); routes in
   [`src/web/server.ts`](src/web/server.ts).
 - *relay status / outbox behavior* → [`src/nostr/outbox.ts`](src/nostr/outbox.ts)
-  for discovery, dispatch in [`src/index.ts`](src/index.ts),
+  for discovery, dispatch in [`src/core.ts`](src/core.ts),
   fragment renderers in [`src/lib/relay_status.ts`](src/lib/relay_status.ts).
 - *adding a live-pushed UI fragment* → [`src/lib/sse.ts`](src/lib/sse.ts)
-  is the broadcast hub; emit named events from `index.ts`, swap
+  is the broadcast hub; emit named events from `core.ts`, swap
   innerHTML on a `data-*` slot from `layout.ts`'s SSE script.
 - *adding an SWR-cached read* → [`src/lib/cache.ts`](src/lib/cache.ts)
-  + wire `.seed()` / `.onUpdate()` in `index.ts`; the route reads
+  + wire `.seed()` / `.onUpdate()` in `core.ts`; the route reads
   `.snapshot()` and fires `.refresh()` without awaiting.
 - *bridge-native send (operator sends own funds: Ark / LN / onchain
   offboard), consolidate-all refresh, fee/sweep & sub-dust semantics,

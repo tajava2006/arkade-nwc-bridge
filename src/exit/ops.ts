@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 
 // Durable intent records for unilateral exits (v11 migration). Coarse on
 // purpose: fine-grained unroll progress is re-derived from chain state on
@@ -40,7 +40,7 @@ const rowToOp = (r: Row): ExitOp => ({
   updatedAt: r.updated_at,
 })
 
-export function createOrRestartExitOp(db: Database, txid: string, vout: number): ExitOp {
+export function createOrRestartExitOp(db: Db, txid: string, vout: number): ExitOp {
   const now = Math.floor(Date.now() / 1000)
   const row = db
     .query<Row, [string, number, number, number]>(
@@ -58,7 +58,7 @@ export function createOrRestartExitOp(db: Database, txid: string, vout: number):
 }
 
 export function setExitOpState(
-  db: Database,
+  db: Db,
   txid: string,
   vout: number,
   state: ExitOpState,
@@ -91,7 +91,7 @@ export const shouldRetrySwapExit = (op: ExitOp, nowSecs: number): boolean =>
   op.state === 'failed' && nowSecs - op.updatedAt >= SWAP_EXIT_RETRY_SECS
 
 /** getExitOp that reads a missing exit_ops table (a swap-only db) as "no op" — the swap paths must not fail on it. */
-export function findExitOp(db: Database, txid: string, vout: number): ExitOp | null {
+export function findExitOp(db: Db, txid: string, vout: number): ExitOp | null {
   try {
     return getExitOp(db, txid, vout)
   } catch {
@@ -99,7 +99,7 @@ export function findExitOp(db: Database, txid: string, vout: number): ExitOp | n
   }
 }
 
-export function getExitOp(db: Database, txid: string, vout: number): ExitOp | null {
+export function getExitOp(db: Db, txid: string, vout: number): ExitOp | null {
   const row = db
     .query<Row, [string, number]>(`SELECT * FROM exit_ops WHERE txid = ? AND vout = ?`)
     .get(txid, vout)
@@ -107,14 +107,14 @@ export function getExitOp(db: Database, txid: string, vout: number): ExitOp | nu
 }
 
 /** Every op settled by one (possibly batched) sweep tx — an RBF replaces it for all of them at once. */
-export function listOpsBySweepTxid(db: Database, sweepTxid: string): ExitOp[] {
+export function listOpsBySweepTxid(db: Db, sweepTxid: string): ExitOp[] {
   return db
     .query<Row, [string]>(`SELECT * FROM exit_ops WHERE sweep_txid = ? ORDER BY txid, vout`)
     .all(sweepTxid)
     .map(rowToOp)
 }
 
-export function listExitOps(db: Database, states?: ExitOpState[]): ExitOp[] {
+export function listExitOps(db: Db, states?: ExitOpState[]): ExitOp[] {
   if (!states || states.length === 0) {
     return db
       .query<Row, []>(`SELECT * FROM exit_ops ORDER BY created_at, txid, vout`)

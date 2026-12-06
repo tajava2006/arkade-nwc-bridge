@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { ChainTxType, type ChainTx, type OnchainProvider } from '@arkade-os/sdk'
 import { getVaultVtxo, proofTxidsOf, type VaultVtxo } from './vault'
 import { getExitOp, type ExitOp } from './ops'
@@ -118,7 +118,7 @@ function buildSweepStep(op: ExitOp | null, waitStatus: StepStatus): SweepStep {
 
 export function buildExitStepper(
   /** ourXOnly: count down OUR exit leaf (a multi-leaf lockup has others, SM-55). */
-  deps: { db: Database; ourXOnly?: Uint8Array },
+  deps: { db: Db; ourXOnly?: Uint8Array },
   txid: string,
   vout: number,
   feeRate: number,
@@ -240,7 +240,7 @@ async function txStatus(
  * also keeps the endpoint from being an open esplora proxy.
  */
 export async function probeExitStep(
-  deps: { db: Database; explorer: OnchainProvider; timeoutMs?: number; ourXOnly?: Uint8Array },
+  deps: { db: Db; explorer: OnchainProvider; timeoutMs?: number; ourXOnly?: Uint8Array },
   txid: string,
   vout: number,
   stepTxid: string,

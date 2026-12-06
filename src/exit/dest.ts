@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { getNetwork } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import type { Network } from '../defaults'
@@ -41,14 +41,14 @@ const rowToDest = (r: Row): ExitDest => ({
   sentAt: r.sent_at,
 })
 
-export function getExitDest(db: Database): ExitDest | null {
+export function getExitDest(db: Db): ExitDest | null {
   const row = db.query<Row, []>('SELECT * FROM exit_dest WHERE id = 1').get()
   return row ? rowToDest(row) : null
 }
 
 export type IssueResult = { ok: true; dest: ExitDest } | { ok: false; reason: string }
 
-export function issueDestChallenge(db: Database, network: Network, address: string): IssueResult {
+export function issueDestChallenge(db: Db, network: Network, address: string): IssueResult {
   const trimmed = address.trim()
   const check = checkDestAddress(trimmed, getNetwork(network))
   if (!check.ok) return { ok: false, reason: check.reason }
@@ -69,7 +69,7 @@ export function issueDestChallenge(db: Database, network: Network, address: stri
 export type SubmitResult = { ok: true; dest: ExitDest } | { ok: false; reason: string }
 
 export function submitDestSignature(
-  db: Database,
+  db: Db,
   network: Network,
   signatureB64: string,
 ): SubmitResult {
@@ -86,12 +86,12 @@ export function submitDestSignature(
   return { ok: true, dest: getExitDest(db)! }
 }
 
-export function clearExitDest(db: Database): void {
+export function clearExitDest(db: Db): void {
   db.query('DELETE FROM exit_dest WHERE id = 1').run()
 }
 
 /** the latest broadcast final send — an RBF boost overwrites, that IS the send now */
-export function markDestSent(db: Database, txid: string): void {
+export function markDestSent(db: Db, txid: string): void {
   db.query('UPDATE exit_dest SET send_txid = ?, sent_at = ? WHERE id = 1').run(
     txid,
     Math.floor(Date.now() / 1000),

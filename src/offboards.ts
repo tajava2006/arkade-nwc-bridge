@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 
 // Durable record of bridge-native collaborative exits (onchain sends). See the
 // v5 migration in db.ts for *why* this is separate from `transactions`. The web
@@ -23,7 +23,7 @@ export interface OffboardRow {
 }
 
 export function createOffboard(
-  db: Database,
+  db: Db,
   args: { address: string; amountSat: number; feeSat: number; isMax: boolean },
 ): OffboardRow {
   const createdAt = Math.floor(Date.now() / 1000)
@@ -38,19 +38,19 @@ export function createOffboard(
   return row
 }
 
-export function markOffboardSettled(db: Database, id: number, arkTxid: string): void {
+export function markOffboardSettled(db: Db, id: number, arkTxid: string): void {
   db.query(
     `UPDATE offboards SET state = 'settled', ark_txid = ?, settled_at = ? WHERE id = ?`,
   ).run(arkTxid, Math.floor(Date.now() / 1000), id)
 }
 
-export function markOffboardFailed(db: Database, id: number, error: string): void {
+export function markOffboardFailed(db: Db, id: number, error: string): void {
   db.query(
     `UPDATE offboards SET state = 'failed', error = ?, settled_at = ? WHERE id = ?`,
   ).run(error, Math.floor(Date.now() / 1000), id)
 }
 
-export function listRecentOffboards(db: Database, limit = 20): OffboardRow[] {
+export function listRecentOffboards(db: Db, limit = 20): OffboardRow[] {
   return db
     .query<OffboardRow, [number]>(
       `SELECT * FROM offboards ORDER BY created_at DESC, id DESC LIMIT ?`,
@@ -58,7 +58,7 @@ export function listRecentOffboards(db: Database, limit = 20): OffboardRow[] {
     .all(limit)
 }
 
-export function hasPendingOffboards(db: Database): boolean {
+export function hasPendingOffboards(db: Db): boolean {
   const row = db
     .query<{ c: number }, []>(`SELECT COUNT(*) AS c FROM offboards WHERE state = 'pending'`)
     .get()

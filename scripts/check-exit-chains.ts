@@ -35,7 +35,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Database } from 'bun:sqlite'
 import { ChainTxType, type ChainTx } from '@arkade-os/sdk'
-import { loadConfig } from '../src/config'
+import { loadConfig } from '../src/host/bun_config'
 import { listVaultVtxos, missingProofTxids, proofTxidsOf } from '../src/exit/vault'
 import { chainGraph } from '../src/exit/chain_order'
 

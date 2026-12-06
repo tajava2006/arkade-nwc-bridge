@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 
 // Unified wallet history ledger (HISTORY_DESIGN.md). One row per money event
 // across every rail the bridge itself executes or observes. What each kind
@@ -41,7 +41,7 @@ export interface HistoryRow {
 const nowSec = (): number => Math.floor(Date.now() / 1000)
 
 function insert(
-  db: Database,
+  db: Db,
   row: {
     kind: HistoryKind
     direction: 'in' | 'out'
@@ -77,7 +77,7 @@ function insert(
 
 /** NWC pay_invoice / make_invoice, right after the `transactions` INSERT. */
 export function recordNwcLn(
-  db: Database,
+  db: Db,
   args: {
     direction: 'in' | 'out'
     requestEventId: string
@@ -105,7 +105,7 @@ export function recordNwcLn(
  * publishes; the (kind, ref) conflict clause absorbs the reruns.
  */
 export function recordNofferReceive(
-  db: Database,
+  db: Db,
   args: { ref: string; amountSats: number; feesMsat?: number | null; description?: string | null },
 ): void {
   const now = nowSec()
@@ -133,7 +133,7 @@ export function recordNofferReceive(
  * failed while the first confirm's settle then finds no pending row.
  */
 export function claimWebLnSend(
-  db: Database,
+  db: Db,
   args: { paymentHash: string; amountMsat: number; description?: string | null },
 ): 'claimed' | 'pending' | 'settled' {
   const r = db
@@ -153,7 +153,7 @@ export function claimWebLnSend(
 }
 
 export function settleWebLn(
-  db: Database,
+  db: Db,
   paymentHash: string,
   args: { feesMsat: number; txid?: string | null },
 ): void {
@@ -163,7 +163,7 @@ export function settleWebLn(
   ).run(args.feesMsat, args.txid ?? null, nowSec(), paymentHash)
 }
 
-export function failWebLn(db: Database, paymentHash: string, error: string): void {
+export function failWebLn(db: Db, paymentHash: string, error: string): void {
   db.query(
     `UPDATE history SET state = 'failed', error = ?, settled_at = ?
      WHERE kind = 'web_ln' AND ref = ? AND state = 'pending'`,
@@ -172,7 +172,7 @@ export function failWebLn(db: Database, paymentHash: string, error: string): voi
 
 /** Web /send Ark rail — synchronous, so recorded only in its final state. */
 export function recordArkSend(
-  db: Database,
+  db: Db,
   args: { amountSats: number; destination: string } & (
     | { txid: string }
     | { error: string }
@@ -195,7 +195,7 @@ export function recordArkSend(
 
 /** Web /send onchain rail, right after the `offboards` INSERT. */
 export function recordOffboard(
-  db: Database,
+  db: Db,
   args: { offboardId: number; amountSat: number; feeSat: number; address: string; createdAt: number },
 ): void {
   insert(db, {
@@ -212,7 +212,7 @@ export function recordOffboard(
 
 /** Boarding watcher: a fresh onchain deposit entered the boarding set. */
 export function recordOnboardPending(
-  db: Database,
+  db: Db,
   args: { txid: string; vout: number; amountSats: number },
 ): void {
   insert(db, {
@@ -227,7 +227,7 @@ export function recordOnboardPending(
 }
 
 /** Boarding watcher: the deposit left the boarding set (settled into a VTXO). */
-export function settleOnboard(db: Database, ref: string, spendTxid: string | null): void {
+export function settleOnboard(db: Db, ref: string, spendTxid: string | null): void {
   db.query(
     `UPDATE history SET state = 'settled', txid2 = COALESCE(?, txid2), settled_at = ?
      WHERE kind = 'onboard' AND ref = ? AND state = 'pending'`,
@@ -242,7 +242,7 @@ export function settleOnboard(db: Database, ref: string, spendTxid: string | nul
  * idempotent, drift-free, and cheap at this table's scale. Run before every
  * /history read and from the periodic reconciler.
  */
-export function syncHistoryFromSources(db: Database): void {
+export function syncHistoryFromSources(db: Db): void {
   db.query(
     `UPDATE history SET
        state = t.state,
@@ -272,7 +272,7 @@ export function syncHistoryFromSources(db: Database): void {
  * safety lives there), so its pending history row would strand forever.
  * Terminalize it with a pointer at /swaps, where the real outcome shows up.
  */
-export function sweepInterruptedWebSends(db: Database): number {
+export function sweepInterruptedWebSends(db: Db): number {
   return db
     .query(
       `UPDATE history SET state = 'failed', error = 'interrupted by restart — see /swaps for the outcome', settled_at = ?
@@ -299,7 +299,7 @@ export interface HistoryPage {
  * whether an older page exists without a COUNT.
  */
 export function listHistoryPage(
-  db: Database,
+  db: Db,
   opts: { before?: HistoryCursor; limit?: number } = {},
 ): HistoryPage {
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200)

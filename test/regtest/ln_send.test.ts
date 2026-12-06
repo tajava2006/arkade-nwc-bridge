@@ -16,7 +16,7 @@ import {
   Wallet,
 } from '@arkade-os/sdk'
 import { lnDrainInvoiceSat } from 'arkswap-core'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { handlePayInvoice } from '../../src/handlers/pay_invoice'
 import { reconcileAtomicSendRows } from '../../src/ln_ledger'
 import { sendLightning, type LightningRails } from '../../src/ln_send'

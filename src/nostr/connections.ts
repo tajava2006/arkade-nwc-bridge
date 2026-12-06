@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { bytesToHex, hexToBytes } from 'nostr-tools/utils'
 import { parseBudgetRenewal, type BudgetRenewal } from '../lib/budget'
@@ -86,7 +86,7 @@ export interface NewConnectionResult {
 }
 
 export function createConnection(
-  db: Database,
+  db: Db,
   args: {
     label: string | null
     relays: string[]
@@ -142,14 +142,14 @@ export function createConnection(
   }
 }
 
-export function findConnectionById(db: Database, id: number): Connection | null {
+export function findConnectionById(db: Db, id: number): Connection | null {
   const row = db
     .query<ConnectionRow, [number]>('SELECT * FROM connections WHERE id = ?')
     .get(id)
   return row ? rowToConnection(row) : null
 }
 
-export function listAllConnections(db: Database): {
+export function listAllConnections(db: Db): {
   active: Connection[]
   revoked: Connection[]
 } {
@@ -164,7 +164,7 @@ export function listAllConnections(db: Database): {
   return { active, revoked }
 }
 
-export function revokeConnection(db: Database, id: number): void {
+export function revokeConnection(db: Db, id: number): void {
   // The nostr-side authorization check already gates on revoked_at IS NULL,
   // so revoking is just a DB flag — any future request from the client
   // hits findConnectionByServicePubkey, gets null, and is silently dropped.
@@ -176,7 +176,7 @@ export function revokeConnection(db: Database, id: number): void {
   )
 }
 
-export function listActiveConnections(db: Database): Connection[] {
+export function listActiveConnections(db: Db): Connection[] {
   return db
     .query<ConnectionRow, []>(
       'SELECT * FROM connections WHERE revoked_at IS NULL ORDER BY id',
@@ -186,7 +186,7 @@ export function listActiveConnections(db: Database): Connection[] {
 }
 
 export function findConnectionByServicePubkey(
-  db: Database,
+  db: Db,
   servicePubkeyHex: string,
 ): Connection | null {
   const row = db
@@ -198,7 +198,7 @@ export function findConnectionByServicePubkey(
 }
 
 export function markEventProcessed(
-  db: Database,
+  db: Db,
   args: { eventId: string; connectionId: number; method: string },
 ): void {
   db.query(
@@ -207,7 +207,7 @@ export function markEventProcessed(
   ).run(args.eventId, args.connectionId, args.method, Math.floor(Date.now() / 1000))
 }
 
-export function isEventProcessed(db: Database, eventId: string): boolean {
+export function isEventProcessed(db: Db, eventId: string): boolean {
   const row = db
     .query<{ event_id: string }, [string]>('SELECT event_id FROM processed_events WHERE event_id = ?')
     .get(eventId)
@@ -221,7 +221,7 @@ export function isEventProcessed(db: Database, eventId: string): boolean {
  * at "now" on boot. So anything older is dead weight — a generous TTL (>> the
  * window) bounds the table without weakening dedup. Returns rows deleted.
  */
-export function prunePersistedEvents(db: Database, ttlSec: number): number {
+export function prunePersistedEvents(db: Db, ttlSec: number): number {
   const cutoff = Math.floor(Date.now() / 1000) - ttlSec
   return db.query('DELETE FROM processed_events WHERE processed_at < ?').run(cutoff).changes
 }

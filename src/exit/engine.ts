@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import {
   EsploraProvider,
   OnchainWallet,
@@ -120,7 +120,7 @@ export interface ExitEngine {
 }
 
 export interface ExitEngineDeps {
-  db: Database
+  db: Db
   identity: Identity
   network: Network
   esploraUrls: readonly string[]
