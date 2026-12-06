@@ -102,10 +102,12 @@ src/
                                Bun/Node builtins (test/unit/core_portable)
   index.ts                   — the desktop host: banner, createBridge,
                                Bun.serve, SIGINT/SIGTERM teardown
-  host/                      — the desktop host's glue: bun_config.ts
+  host/                      — the hosts' glue. Desktop: bun_config.ts
                                (data/config.json discovery, dbPath),
                                bun_db.ts (bun:sqlite file + WAL), bun_web.ts
-                               (Bun.serve over the core's fetch)
+                               (Bun.serve over the core's fetch). Android:
+                               wasm_db.ts (Db over sqlite-wasm, matched to
+                               bun:sqlite by test/unit/wasm_db.test.ts)
   nostr/
     connections.ts           — connections table CRUD + URI builder;
                                Connection.relays persisted per row
@@ -224,7 +226,13 @@ data/                        — sqlite file (gitignored)
 bun run dev            # bun --hot run src/index.ts
 bun run start          # plain run
 bun run typecheck      # tsc --noEmit
+bun run test           # unit + nostr + integration on bun:sqlite
+bun run test:wasm      # the same files on sqlite-wasm (the Android driver)
 ```
+
+Tests open databases only through `test/helpers/db.ts` (`openTempDb` /
+`openMemoryDb`), so both runs cover them; type a test's handle as `Db`
+(`src/db.ts`), not bun's `Database`.
 
 The web UI lives at http://127.0.0.1:4282 by default. First-run
 flow: open `/setup` to paste or generate an nsec; the bridge stays

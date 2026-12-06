@@ -208,28 +208,44 @@ fit a structural subset, and its one caller now uses `exec`, which is the
 same call in bun:sqlite.
 
 On Bun, `Database` satisfies `Db` structurally, so the desktop keeps the
-same driver and the same behavior. On Android, `WasmDb` implements `Db` over
-sqlite-wasm's oo1 API, which is synchronous like bun:sqlite. No `await`
-enters a single money path.
+same driver and the same behavior. On Android, `WasmDb`
+(`src/host/wasm_db.ts`, P1) implements `Db` over sqlite-wasm, which is
+synchronous like bun:sqlite. No `await` enters a single money path. oo1
+prepares and finalizes the statements; binding, stepping and reading go
+through the C API, because oo1's own wrappers differ from bun:sqlite exactly
+where it matters (rows marked † below).
 
-The adapter must reproduce bun:sqlite's observable semantics:
+What it reproduces, each row checked against bun:sqlite by
+`test/unit/wasm_db.test.ts`:
 
-| behavior | bun:sqlite | WasmDb requirement |
+| behavior | bun:sqlite (observed, Bun 1.4.4) | WasmDb |
 |---|---|---|
-| `.get()` with no row | `null` | `null` (sqlite-wasm returns `undefined`; normalize) |
-| `.run()` result | `{ changes, lastInsertRowid }` | same; 8 call sites read `.changes` / `.lastInsertRowid` |
-| `transaction(fn)` | returns a function; nested calls become SAVEPOINTs | same, savepoints included |
-| INTEGER columns | `number` (no `safeIntegers`) | `number`. A value beyond 2^53 **throws** instead of rounding silently. Unreachable for sats (21e14 < 2^53); msat totals above ~90k BTC would be the first to diverge, and those fail loudly |
-| BLOB | `Uint8Array` | `Uint8Array` |
-| binds | positional only; no `$name` binds anywhere in `src/` | positional only; an object bind throws, keeping the surface small |
-| `query()` caching | caches per SQL string | cache per SQL string, finalize all on `close()` |
+| `.get()` with no row | `null` | same |
+| number binds † | a safe integer binds INTEGER; anything else (2^53, 1e20, `-0`) binds REAL | same. oo1 binds every integral number as INTEGER: 1e20 wraps to 7766279631452241920 |
+| other binds | `boolean` → 0/1, `bigint` → INTEGER (wrapped to 64 bits), `undefined` → NULL, empty `Uint8Array` → zero-length BLOB | same |
+| value count | no values → params stay NULL; a wrong count throws `SQLite query expected N values, received M`; values persist to a later bare call | same |
+| `.run()` result † | `changes` is `sqlite3_changes()` only if the statement changed something: 0 for a SELECT or DDL after an UPDATE; trigger and cascade rows not added | same (oo1 has no `run`; `sqlite3_changes()` alone would carry the UPDATE's count) |
+| errors † | `SQLiteError`: message = `sqlite3_errmsg`, `code` = extended name, `errno`; nothing on the console; the statement is reusable | same. oo1 prefixes the message, warns on every failed step, and its reset rethrows |
+| `transaction(fn)` | BEGIN/COMMIT, a savepoint when nested, undo on throw; an async fn commits at its first await | same |
+| `query()` | cached per SQL string; only the first statement of the string is prepared | same; `close()` finalizes all |
+| use after close | `query` → `RangeError: Cannot use a closed database`; a held statement → `Error: Database has closed` | same |
+| INTEGER beyond 2^53 | rounds | **throws** — the one deliberate difference. Unreachable for sats (21e14 < 2^53); msat totals above ~90k BTC would be the first to diverge, and those fail loudly |
+| object/array bind | named or positional bindings | **throws** `TypeError`: the contract is positional values; `src/` has no named binds |
 
-**Proof of sameness, not a promise of it.** `test/helpers/db.ts:13`
-(`openTempDb`) is the one place unit and integration tests open a database
-(the five `new Database(':memory:')` tests get moved onto it). The suite runs
-twice in CI: once on bun:sqlite, once on `WasmDb` in Bun with sqlite-wasm's
-in-memory/default VFS. A semantic gap in the adapter shows up as a red test
-on the same assertions that guard the desktop.
+Two sqlite-wasm quirks the adapter routes around: `sqlite3_bind_text`'s own
+string path fails ("pMem is not defined", so strings are allocated the way
+oo1 does it), and `sqlite3_bind_null` returns `undefined`.
+
+**Proof of sameness, not a promise of it.** `test/helpers/db.ts` is the one
+place unit and integration tests open a database: `openTempDb()` (schema
+applied, plus `reopen()` for restart tests) and `openMemoryDb()` (empty; the
+five `new Database(':memory:')` tests moved onto it). `bun run test` runs the
+suite on bun:sqlite with a temp file; `bun run test:wasm`
+(`BRIDGE_TEST_DB=wasm`) runs the same files on `WasmDb` in memory. P1 result:
+both green (799 and 800 pass). The two runs differ by one test, the WAL check,
+which is the desktop host's pragma and skipped on wasm. Breaking the number
+binding, the change count, savepoints or bind persistence in the adapter
+each turns `test/unit/wasm_db.test.ts` red.
 
 ### 5.2 The Android database
 
@@ -267,9 +283,16 @@ on the same assertions that guard the desktop.
 On desktop the database is a file the operator can copy; on Android it is
 not reachable. The following are core routes, so both hosts get them:
 
-- **Export:** serialize the DB (`sqlite3_js_db_export` / pool `exportFile`;
-  Bun: the file bytes) as a download. The Android host turns the download
-  into a share-sheet or SAF save.
+- **Export:** serialize the DB (`WasmDb.serialize()` = `sqlite3_js_db_export`;
+  Bun: `Database.serialize()`) as a download. The Android host turns the
+  download into a share-sheet or SAF save.
+- **The WAL header (found in P1):** a desktop image is marked WAL in its
+  header (bytes 18–19 = 2). Imported as is, it has no `-wal` file beside it
+  and fails with "unable to open database file". The image itself is
+  complete (`sqlite3_serialize` reads through the WAL), so every import into
+  a wasm VFS goes through `asRollbackJournal()`, which sets the two bytes as
+  `PRAGMA journal_mode=DELETE` would. `test/unit/wasm_db.test.ts` carries a
+  WAL desktop database into the wasm host and back.
 - **Import at `/setup`:** restore a DB taken from another host. Since it is
   a key migration, it is subject to §8.4.
 - **Recovery views:** `show-nsec` and `show-btc-key` become confirm-gated
@@ -526,7 +549,7 @@ Each phase ends green or the epic stops there.
 | phase | work | exit criteria |
 |---|---|---|
 | **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, base64, config/fs/signals into the Bun host (`src/index.ts` + `src/host/bun_*.ts`) | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
-| **P1** WasmDb | adapter + dual-run suite | full suite green on both drivers |
+| **P1** WasmDb | adapter + dual-run suite (done 2026-12-06: `src/host/wasm_db.ts`, `bun run test:wasm`, `test/unit/wasm_db.test.ts`) | full suite green on both drivers |
 | **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
 | **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |
 | **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |

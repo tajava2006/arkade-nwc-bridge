@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../../src/db'
 import type { ExtendedVirtualCoin, Wallet } from '@arkade-os/sdk'
 import { openTempDb, type TempDb } from '../helpers/db'
 import { fakeTxid } from '../helpers/evidence'
@@ -20,7 +20,7 @@ const DUST = 330n
 const ARK_ADDR = 'ark1qexampledestination'
 
 let t: TempDb
-let db: Database
+let db: Db
 beforeEach(() => {
   t = openTempDb()
   db = t.db

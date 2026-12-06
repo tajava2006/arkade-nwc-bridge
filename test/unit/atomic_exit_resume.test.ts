@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import type { Database } from 'bun:sqlite'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import type { Wallet } from '@arkade-os/sdk'
 import { SqliteAtomicSwapRepository, SwapDirection } from '../../src/atomic'
 import { resumeAtomicSends, type AtomicSendDeps } from '../../src/atomic/send'
-import { openDatabase } from '../../src/host/bun_db'
+import type { Db } from '../../src/db'
+import { openTempDb, type TempDb } from '../helpers/db'
 import { createOrRestartExitOp, setExitOpState, SWAP_EXIT_RETRY_SECS } from '../../src/exit/ops'
 
 // A send the exit engine took on chain (PROTOCOL.md S4) is reconciled from
@@ -21,7 +18,8 @@ const NOW = Math.floor(Date.now() / 1000)
 const sha256 = (h: string) => createHash('sha256').update(Buffer.from(h, 'hex')).digest('hex')
 const realFetch = globalThis.fetch
 
-let db: Database
+let tmp: TempDb
+let db: Db
 let repo: SqliteAtomicSwapRepository
 let exits: [string, number][]
 const deps = (): AtomicSendDeps => ({
@@ -55,13 +53,14 @@ const arkswapdSays = (body: unknown) => {
 }
 
 beforeEach(() => {
-  db = openDatabase(join(mkdtempSync(join(tmpdir(), 'exit-resume-')), 'bridge.sqlite'))
+  tmp = openTempDb()
+  db = tmp.db
   repo = new SqliteAtomicSwapRepository(db)
   exits = []
 })
 afterEach(() => {
   globalThis.fetch = realFetch
-  db.close()
+  tmp.cleanup()
 })
 
 describe('resumeAtomicSends with the swap on chain', () => {
