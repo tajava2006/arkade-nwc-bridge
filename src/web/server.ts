@@ -1,9 +1,10 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { Wallet, WalletBalance, RestArkProvider } from '@arkade-os/sdk'
 import { decodeInvoice } from '../lib/bolt11'
 
 import type { Config } from '../config'
-import { readServerOverrides } from '../config'
+import type { ServerOverrides } from '../config'
+import { createRouter, defineRoutes, seeOther, type HttpMethod } from './router'
 import { ARK_SERVER_URL, ARKSWAPD_URL, EXIT_QUARANTINE_DM_GRACE_MS, type Network } from '../defaults'
 import {
   setServerRow,
@@ -180,7 +181,7 @@ export interface AppStateRef {
 
 export interface WebServerDeps {
   cfg: Config
-  db: Database
+  db: Db
   state: AppStateRef
   sseHub: SseHub
   outbox: OutboxWatcher
@@ -203,17 +204,24 @@ export interface WebServerDeps {
    * validateServerSet (arkd getInfo network assert + the arkswapd pairing).
    */
   validateServer?: (set: ServerSet, network: Network) => Promise<ValidateResult>
+  /**
+   * The server set the host's override file pins (data/config.json on the
+   * desktop), read fresh on every call — /setup shows and honors the pin.
+   */
+  serverOverrides: () => ServerOverrides
 }
 
-export interface WebServer {
-  stop(): Promise<void>
-  url: string
+/** The UI as a fetch handler; the host decides how requests reach it. */
+export interface WebApp {
+  fetch(req: Request): Response | Promise<Response>
+  /** The route table, for the router test: path → the methods it serves. */
+  routes: Record<string, Partial<Record<HttpMethod, unknown>>>
 }
 
-export function startWebServer(deps: WebServerDeps): WebServer {
-  const { cfg, db, state, sseHub, outbox, bootReady, notify, validateServer = validateServerSet } = deps
+export function createWebApp(deps: WebServerDeps): WebApp {
+  const { cfg, db, state, sseHub, outbox, bootReady, notify, validateServer = validateServerSet, serverOverrides } = deps
 
-  const redirectToSetup = (): Response => Response.redirect('/setup', 303)
+  const redirectToSetup = (): Response => seeOther('/setup')
 
   // The web UI's only exposure control is loopback binding — and loopback
   // binding is NOT a CSRF control: a page at any origin the operator merely
@@ -328,25 +336,19 @@ export function startWebServer(deps: WebServerDeps): WebServer {
       return { ok: false, response: redirectToSetup() }
     }
     if (state.current.mode === 'degraded') {
-      return { ok: false, response: Response.redirect('/', 303) }
+      return { ok: false, response: seeOther('/') }
     }
     return { ok: true, ready: state.current }
   }
 
-  const server = Bun.serve({
-    port: cfg.httpPort,
-    hostname: cfg.httpBind,
-    // Bun's default (10s) also cuts off responses still waiting on upstream
-    // reads — routes that touch esplora (feeRate/funding/step probes) need
-    // the headroom on a slow day
-    idleTimeout: 30,
-    routes: {
+  const routes = defineRoutes(
+    {
       '/setup': {
         GET: (req) => {
           const g = readGuard(req)
           if (g) return g
-          if (state.current.mode !== 'setup') return Response.redirect('/', 303)
-          const override = readServerOverrides()
+          if (state.current.mode !== 'setup') return seeOther('/')
+          const override = serverOverrides()
           return htmlResponse(
             setupView({
               choice: 'hoppe',
@@ -357,7 +359,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
         POST: async (req) => {
           const csrf = csrfGuard(req)
           if (csrf) return csrf
-          if (state.current.mode !== 'setup') return Response.redirect('/', 303)
+          if (state.current.mode !== 'setup') return seeOther('/')
           const form = await req.formData()
           const mode = form.get('mode')
           const pastedNsec =
@@ -367,7 +369,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           // Ark server + arkswapd (default) or another operator's pair. Read
           // first so a re-render after any later error preserves the choice.
           // Trailing slash trimmed so URL joins don't double up.
-          const override = readServerOverrides()
+          const override = serverOverrides()
           const configPinned = override.arkServerUrl != null
           const choice: ServerChoice = (form.get('server_choice') ?? 'hoppe').toString() === 'custom' ? 'custom' : 'hoppe'
           const trimUrl = (raw: string): string => raw.trim().replace(/\/+$/, '')
@@ -465,7 +467,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           if (generated) {
             return htmlResponse(setupGeneratedView({ nsec: nip19.nsecEncode(privateKey) }))
           }
-          return Response.redirect('/', 303)
+          return seeOther('/')
         },
       },
       '/': {
@@ -685,7 +687,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               { status: 400 },
             )
           }
-          return Response.redirect(`/exit/${txid}/${vout}`, 303)
+          return seeOther(`/exit/${txid}/${vout}`)
         },
       },
       '/exit/:txid/:vout/boost-sweep': {
@@ -705,7 +707,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               { status: 400 },
             )
           }
-          return Response.redirect(`/exit/${txid}/${vout}`, 303)
+          return seeOther(`/exit/${txid}/${vout}`)
         },
       },
       '/exit/:txid/:vout/start': {
@@ -720,7 +722,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           // fire-and-forget: the engine queues + drives the op, progress
           // streams back over the exit-op SSE event
           st.exitEngine.startExit(txid, vout)
-          return Response.redirect(`/exit/${txid}/${vout}`, 303)
+          return seeOther(`/exit/${txid}/${vout}`)
         },
       },
       // Operator override for a quarantined row: "I can explain this
@@ -744,7 +746,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           }
           removeVtxo(db, txid, vout)
           gcOrphanProofs(db)
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/exit/:txid/:vout/sweep': {
@@ -775,7 +777,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               { status: 400 },
             )
           }
-          return Response.redirect(`/exit/${txid}/${vout}`, 303)
+          return seeOther(`/exit/${txid}/${vout}`)
         },
       },
       '/exit/dest': {
@@ -790,7 +792,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           if (!result.ok) {
             return htmlResponse(exitFinalError('Challenge', result.reason), { status: 400 })
           }
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/exit/dest/verify': {
@@ -807,7 +809,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               status: 400,
             })
           }
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/exit/dest/clear': {
@@ -817,7 +819,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           const st = state.current
           if (st.mode === 'setup') return redirectToSetup()
           st.exitEngine.clearDest()
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/exit/final-send': {
@@ -834,7 +836,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               { status: 400 },
             )
           }
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/exit/final-send/boost': {
@@ -851,7 +853,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
               { status: 400 },
             )
           }
-          return Response.redirect('/exit', 303)
+          return seeOther('/exit')
         },
       },
       '/connections': {
@@ -1011,7 +1013,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           const conn = findConnectionById(db, id)
           revokeConnection(db, id)
           if (conn) r.ready.nostr.unregisterConnection(conn.servicePubkeyHex)
-          return Response.redirect('/connections', 303)
+          return seeOther('/connections')
         },
       },
       '/noffer/regenerate': {
@@ -1025,7 +1027,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           const r = requireReady()
           if (!r.ok) return r.response
           r.ready.offers.regenerate()
-          return Response.redirect('/', 303)
+          return seeOther('/')
         },
       },
       '/swaps': {
@@ -1057,7 +1059,7 @@ export function startWebServer(deps: WebServerDeps): WebServer {
           const form = await req.formData()
           const swapId = (form.get('swapId') ?? '').toString()
           const back = (ok: boolean, text: string): Response =>
-            Response.redirect(`/swaps?ok=${ok ? '1' : '0'}&msg=${encodeURIComponent(text)}`, 303)
+            seeOther(`/swaps?ok=${ok ? '1' : '0'}&msg=${encodeURIComponent(text)}`)
           if (!swapId) return back(false, 'swapId is required')
           try {
             const res = await refundAtomicSend(
@@ -1608,17 +1610,9 @@ export function startWebServer(deps: WebServerDeps): WebServer {
         },
       },
     },
-    fetch: () => new Response('Not Found', { status: 404 }),
-  })
-
-  // Read server.port instead of cfg.httpPort — they differ when cfg.httpPort
-  // is 0 (tests bind to an OS-picked port).
-  return {
-    stop: async () => {
-      server.stop()
-    },
-    url: `http://${cfg.httpBind}:${server.port}`,
-  }
+  )
+  const router = createRouter(routes, () => new Response('Not Found', { status: 404 }))
+  return { fetch: router.fetch, routes }
 }
 
 /**

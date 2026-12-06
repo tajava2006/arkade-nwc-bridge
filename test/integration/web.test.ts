@@ -4,7 +4,8 @@ import type { Config } from '../../src/config'
 import { ARK_SERVER_URL, ARKSWAPD_URL } from '../../src/defaults'
 import type { ServerSet } from '../../src/server_config'
 import { createAccount } from '../../src/account'
-import { startWebServer, type AppStateRef, type WebServer } from '../../src/web/server'
+import type { AppStateRef } from '../../src/web/server'
+import { startWebServer, type WebServer } from '../../src/host/bun_web'
 import type { NostrService } from '../../src/nostr/service'
 import type { OfferService } from '../../src/clink/offers'
 import type { OutboxWatcher } from '../../src/nostr/outbox'
@@ -126,7 +127,6 @@ const CFG: Config = {
   esploraUrls: ['https://stub-esplora'],
   httpBind: '127.0.0.1',
   httpPort: 0,
-  dbPath: '',
 }
 
 // arkswapd's fee-rule endpoint, all the /send review asks of it.

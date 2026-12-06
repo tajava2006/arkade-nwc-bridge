@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 
 // When a broadcast entered the mempool, keyed by the broadcast txid (v15
 // migration — see db.ts for why this is the only recorded fact). Read by the
@@ -36,7 +36,7 @@ const rowToBroadcast = (r: Row): ExitBroadcast => ({
  * began at the first broadcast, not at the replacement).
  */
 export function recordBroadcast(
-  db: Database,
+  db: Db,
   stepTxid: string,
   txid: string,
   vout: number,
@@ -49,7 +49,7 @@ export function recordBroadcast(
   ).run(stepTxid, txid, vout, tipHeight, Math.floor(Date.now() / 1000))
 }
 
-export function getBroadcast(db: Database, stepTxid: string): ExitBroadcast | null {
+export function getBroadcast(db: Db, stepTxid: string): ExitBroadcast | null {
   const row = db
     .query<Row, [string]>(`SELECT * FROM exit_broadcasts WHERE step_txid = ?`)
     .get(stepTxid)

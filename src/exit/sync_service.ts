@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { ExtendedVirtualCoin } from '@arkade-os/sdk'
 import { syncProofs, type ProofSyncIndexer, type ProofSyncResult } from './proof_sync'
 import { listExitOps } from './ops'
@@ -74,7 +74,7 @@ function listSome(items: readonly string[], max = 5): string {
 }
 
 export function startProofSync(deps: {
-  db: Database
+  db: Db
   indexer: ProofSyncIndexer
   listVtxos: () => Promise<ExtendedVirtualCoin[]>
   /** our x-only pubkey — evidence-gated GC verifies spend signatures against it */

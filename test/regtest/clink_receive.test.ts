@@ -20,7 +20,7 @@ import {
 import { SqliteAtomicSwapRepository } from '../../src/atomic'
 import { reconcileClinkAcks, startOfferService, type OfferService } from '../../src/clink/offers'
 import { CLINK_OFFER_ID } from '../../src/defaults'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { reconcileAtomicReceives } from '../../src/ln_receive'
 import { decryptContent, encryptContent } from '../../src/nostr/crypto'
 import type { OutboxWatcher } from '../../src/nostr/outbox'

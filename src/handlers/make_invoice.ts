@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { Wallet } from '@arkade-os/sdk'
 
 import { NwcError } from '../lib/errors'
@@ -11,7 +11,7 @@ import type { Connection } from '../nostr/connections'
 export interface MakeInvoiceDeps {
   /** Undefined when no Lightning rails are configured (Ark-only bridge). Receives use arkswapd. */
   lightning?: Pick<LightningRails, 'arkswapdUrl'>
-  db: Database
+  db: Db
   conn: Connection
   eventId: string
   /** Ark wallet — the receive is claimed to its address. */

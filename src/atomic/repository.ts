@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { SwapDirection } from 'arkswap-core'
 import { assertTransition, isTerminal, type AtomicSwapState } from 'arkswap-core'
 import type { AtomicPresig } from 'arkswap-core'
@@ -117,11 +117,11 @@ function fromDb(r: DbRow): AtomicSwapRow {
 export class SqliteAtomicSwapRepository {
   readonly version = 1
 
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
   /** Apply the schema (idempotent) — for tests / standalone setup. */
-  static migrate(db: Database): void {
-    db.run(ATOMIC_SWAPS_SCHEMA)
+  static migrate(db: Db): void {
+    db.exec(ATOMIC_SWAPS_SCHEMA)
   }
 
   create(swap: NewAtomicSwap): AtomicSwapRow {

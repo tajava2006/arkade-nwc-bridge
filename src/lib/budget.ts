@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 
 /**
  * Budget renewal cycles are computed, never stored. The current window's
@@ -64,7 +64,7 @@ export function nextRenewalSec(renewal: BudgetRenewal, now: Date): number | null
  *    the always-tiny pending slice.
  */
 export function cycleSpentMsat(
-  db: Database,
+  db: Db,
   conn: { id: number; budgetRenewal: BudgetRenewal },
   now: Date,
 ): number {

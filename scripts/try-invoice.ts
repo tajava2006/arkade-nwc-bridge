@@ -20,7 +20,7 @@ import '../src/polyfills'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Database } from 'bun:sqlite'
-import { loadConfig } from '../src/config'
+import { loadConfig, readServerOverrides } from '../src/host/bun_config'
 import { resolveServerSet } from '../src/server_config'
 import { initArkWallet } from '../src/wallet'
 import { issueInvoice } from '../src/ln_receive'
@@ -48,7 +48,7 @@ if (!row) {
 }
 
 const cfg = loadConfig()
-const servers = resolveServerSet(db)
+const servers = resolveServerSet(db, readServerOverrides())
 const arkswapdUrl = servers.arkswapdUrl
 if (!arkswapdUrl) {
   console.error('no arkswapd for this Ark server — this bridge is Ark-only')

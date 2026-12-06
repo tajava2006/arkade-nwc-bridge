@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { ripemd160 as nobleRipemd160 } from '@noble/hashes/legacy.js'
 import { hex } from '@scure/base'
 import {
   CLTVMultisigTapscript,
@@ -22,9 +22,9 @@ import {
 //   3 cancel : Multisig{ [F, C, server] }
 //   4 uexit  : CSVMultisig{ d, [F] }
 
-/** RIPEMD-160 via Node crypto (matches the bridge's node-crypto hashing style). */
+/** RIPEMD-160 (noble, not node:crypto — this file also runs in the app's browser worker). */
 export function ripemd160(data: Uint8Array): Uint8Array {
-  return Uint8Array.from(createHash('ripemd160').update(data).digest())
+  return nobleRipemd160(data)
 }
 
 /**

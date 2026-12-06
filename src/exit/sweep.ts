@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { hex } from '@scure/base'
 import { SigHash, TaprootControlBlock } from '@scure/btc-signer'
 import {
@@ -40,7 +40,7 @@ export interface SweepResult {
 }
 
 export interface SweepDeps {
-  db: Database
+  db: Db
   identity: Identity
   explorer: OnchainProvider
   network: Network

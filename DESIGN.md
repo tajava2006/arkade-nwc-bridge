@@ -71,11 +71,11 @@ liquidity. Main use case: zapping from a nostr client like Amethyst.
 │  Storage Layer  (bun:sqlite + WAL)                   │
 └──────────────────────────────────────────────────────┘
 
-           shared SimplePool ◄── owned by src/index.ts
+           shared SimplePool ◄── owned by src/core.ts
                   │
                   └─ subscribed by: outbox watcher (kind 10002 on
                      bootstrap relays) + nostr service (per-conn
-                     filters). Pool callbacks fire in index.ts and
+                     filters). Pool callbacks fire in core.ts and
                      fan out through SseHub to the browser.
 ```
 
@@ -104,7 +104,7 @@ the pool as a constructor parameter; doesn't construct its own.
 
 `handlers` → DB + `ln_send` / `ln_receive`. Don't know about nostr/web.
 
-`index.ts` is the only place that owns the shared SimplePool. It
+`core.ts` is the only place that owns the shared SimplePool. It
 wires `pool.onRelayConnectionSuccess/Failure` once, then dispatches
 into:
 - `SseHub.broadcast('outbox-update', …)` — re-renders the outbox
@@ -412,7 +412,7 @@ A disagreement with the row is logged.
 
 ### Two-phase boot
 
-`src/index.ts` always loads defaults and opens the DB first, then
+`src/core.ts` (`createBridge`) always opens the DB first, then
 inspects the `accounts` table:
 
 - **No row** → start the web server in *setup mode*. Every route

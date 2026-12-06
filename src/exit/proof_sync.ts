@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { base64, hex } from '@scure/base'
 import {
   Transaction,
@@ -187,7 +187,7 @@ function toSnapshot(v: ExtendedVirtualCoin, chain: ChainTx[]): VaultVtxoSnapshot
  * degraded safety mirror, never as a swap failure.
  */
 export async function captureVtxo(
-  db: Database,
+  db: Db,
   indexer: ProofSyncIndexer,
   vtxo: Omit<VaultVtxoSnapshot, 'chain'>,
 ): Promise<{ complete: boolean; unserved: string[]; dangling: string[] }> {
@@ -218,7 +218,7 @@ export async function captureVtxo(
 }
 
 export async function syncProofs(
-  db: Database,
+  db: Db,
   indexer: ProofSyncIndexer,
   vtxos: ExtendedVirtualCoin[],
   /** our x-only pubkey — the key evidence.ts verifies spend signatures against */

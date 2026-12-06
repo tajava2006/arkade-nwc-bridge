@@ -104,9 +104,9 @@ numbers: `spikes/android-host/README.md`.
 ```
 Desktop / server (unchanged runtime)         Android (one app process + one renderer process)
 ┌───────────────────────────────┐           ┌──────────────────────────────────────────────────┐
-│ bun  src/host/bun.ts          │           │ HostService (FGS specialUse, START_STICKY)       │
-│   Platform{bun:sqlite, fs     │           │  ├─ LoopbackServer 127.0.0.1:<eph>  ◄─── Activity│
-│            config, signals}   │           │  │     token cookie, HTTP/1.1, chunked │   WebView │
+│ bun  src/index.ts             │           │ HostService (FGS specialUse, START_STICKY)       │
+│   Platform{bun:sqlite file,   │           │  ├─ LoopbackServer 127.0.0.1:<eph>  ◄─── Activity│
+│        config.json, signals}  │           │  │     token cookie, HTTP/1.1, chunked │   WebView │
 │   core = createBridge(p)      │           │  │          ▲ WebMessagePort           │   (UI)    │
 │   Bun.serve({fetch: core.fetch})◄─ browser│  └─ WebView(appContext, renderer IMPORTANT)        │
 └───────────────────────────────┘           │       host.html ──► module Worker:                │
@@ -118,62 +118,78 @@ Desktop / server (unchanged runtime)         Android (one app process + one rend
 
 ### 4.1 The core's contract
 
-The core becomes a library with one entry point; both hosts are thin.
+The core is a library with one entry point; both hosts are thin. As built
+in P0:
 
 ```ts
 // src/core.ts
 export async function createBridge(p: Platform): Promise<Bridge>
 
 export interface Bridge {
-  fetch(req: Request): Promise<Response> // every UI route, incl. /events SSE
-  stop(): Promise<void>                   // today's shutdown() minus process.exit
+  fetch(req: Request): Response | Promise<Response> // every UI route, incl. /events SSE
+  stop(): Promise<void>  // the old shutdown() minus web.stop and process.exit
 }
 
 export interface Platform {
-  openDb(): Db                            // sync; migrations stay in the core
-  overrides: ConfigOverrides | null       // today's data/config.json, parsed by the host
-  http: { bind: string; port: number }    // what the CSRF/Host guards compare against
-  WebSocket: typeof WebSocket             // §7.2
-  notify?(n: { title: string; body: string }): void // OS notification; desktop: absent
+  config: Config                   // resolved by the host: configFrom(overrides)
+  readOverrides(): ConfigOverrides // the override file as it reads right now
+  openDb(): Db                     // sync, host pragmas set; createBridge runs initSchema
+  WebSocket: typeof WebSocket      // §7.2; desktop: PingableWebSocket
 }
 ```
 
-`src/index.ts` today mixes the two halves. The boot sequence (`bootReady`,
-the degraded mode, the services) moves into `createBridge`. What stays on the
-Bun side:
+`Config` carries what the core reads: network, Ark server, esplora, relays,
+and `httpBind`/`httpPort` for the CSRF/Host guards. It has no `dbPath`; a
+file path means something only to the desktop host, whose `BunConfig` adds
+it. `readOverrides()` is a function, not a value: before the split the
+desktop re-read data/config.json on every `/setup` render and every boot
+attempt, and it still does. After boot only the server pins are taken from
+it (`serverOverridesFrom`: `arkServerUrl` + the `lightning` block).
 
-- `loadConfig`'s file discovery (`src/config.ts:31`, `import.meta.dir` in
-  `src/defaults.ts:13`),
-- `Bun.serve`,
-- signals and `process.exit` (`src/index.ts:780-806`).
+A `notify?` hook for OS notifications is left for when a host needs one;
+the NIP-17 self-DM path needs nothing from the host.
 
-`readServerOverrides()` stays core but reads `p.overrides` instead of the
-disk.
+The desktop host is `src/index.ts` (the Dockerfile and package scripts keep
+their entry point) plus three files:
 
-### 4.2 Everything that is not portable today (full list, 2026-12-04)
+- `src/host/bun_config.ts` — data/config.json discovery (cwd, then the repo
+  root), `dbPath` resolved against the file's directory;
+- `src/host/bun_db.ts` — `openBunDb` (mkdir, WAL, `synchronous=NORMAL`);
+  `openDatabase` adds `initSchema` for tests and scripts;
+- `src/host/bun_web.ts` — `Bun.serve({ fetch })` with `idleTimeout: 30`;
+  `startWebServer` puts the web app alone behind it for the HTTP tests.
 
-| site | what | fix |
+`src/index.ts` prints the banner, calls `createBridge`, and starts
+`Bun.serve` only after it resolves, so the web server still comes up after
+the first boot attempt, as before. On SIGINT/SIGTERM it stops the server,
+then the bridge, then exits.
+
+### 4.2 Everything that was not portable (inventory 2026-12-04, fixed in P0)
+
+| site | what | fix (P0) |
 |---|---|---|
-| `src/web/server.ts:336` | `Bun.serve({ routes })`, `req.params` | portable router (§6.1); Bun gets `fetch: core.fetch` |
-| 36 files | `import { Database } from 'bun:sqlite'` | `import type { Db }` (§5.1); Bun's class satisfies it |
-| `src/db.ts:444` | `mkdirSync`, WAL/sync pragmas | `p.openDb()`; pragmas per host (§5.2) |
-| `src/config.ts`, `src/defaults.ts:13` | `node:fs`, `node:path`, `process.cwd`, `import.meta.dir` | Bun host only |
-| `src/clink/zap.ts:19` | `createHash('sha256')` | `@noble/hashes/sha2` (already a dependency) |
-| `packages/arkswap-core/src/script.ts:1` | `createHash('ripemd160')` | `@noble/hashes/legacy` — arkswapd shares this file, and the change is byte-identical for it |
-| `packages/arkswap-core/src/chain/bitcoind.ts:51` | `Buffer.from(...).toString('base64')` | `btoa`; only arkswapd calls it, but `index.ts:20` re-exports it into the worker graph |
-| `packages/arkswap-core/src/polyfills.ts:17` | `eventsource` package | already guarded by `if (!g.EventSource)`; workers have EventSource |
-| `src/nostr/ping_ws.ts` | Bun WebSocket `ping()` | §7.2 |
-| `src/index.ts:760-806` | `process.on`, `process.exit` | Bun host only |
+| `src/web/server.ts` | `Bun.serve({ routes })`, `req.params` | `createWebApp` → portable router (§6.1); Bun serves its `fetch` |
+| `src/web/server.ts` | `Response.redirect(path, 303)` ×17 | `seeOther(path)`: a relative `Location`, as written. The spec resolves `Response.redirect`'s URL against the current base; in the worker that is the worker script's origin, which would send the browser off the loopback UI. Found during P0, not in the first inventory |
+| 36 files | `import { Database } from 'bun:sqlite'` | `import type { Db }` (§5.1); Bun's class satisfies it, checked at compile time in `src/host/bun_db.ts` |
+| `src/db.ts` | `mkdirSync`, WAL/sync pragmas | `src/host/bun_db.ts`; the schema (`initSchema`) stays core |
+| `src/config.ts`, `src/defaults.ts` | `node:fs`, `node:path`, `process.cwd`, `import.meta.dir` | `src/host/bun_config.ts`; the core keeps `configFrom` and `serverOverridesFrom` |
+| `src/clink/zap.ts` | `createHash('sha256')` | `@noble/hashes/sha2.js` |
+| `packages/arkswap-core/src/script.ts` | `createHash('ripemd160')` | `@noble/hashes/legacy.js`. arkswapd shares this file; the output is byte-identical |
+| `packages/arkswap-core/src/chain/bitcoind.ts` | `Buffer.from(...).toString('base64')` | `@scure/base` base64 over UTF-8 bytes (`btoa` alone throws on a non-Latin-1 password); byte-identical to `Buffer`, lone surrogates included |
+| `packages/arkswap-core/src/polyfills.ts` | `eventsource` package | unchanged: guarded by `if (!g.EventSource)`, and workers have EventSource |
+| `src/nostr/ping_ws.ts` | Bun WebSocket `ping()` | the desktop host passes it as `Platform.WebSocket`; the worker passes the browser's (§7.2) |
+| `src/index.ts` | `process.on`, `process.exit` | stays in `src/index.ts`, now the Bun host |
 
-Nothing else in `src/` or `packages/arkswap-core/src` uses Bun- or
-Node-only APIs. Searched for: `Bun.*`, `node:*`, `Buffer`, `require(`,
-`__dirname`, `import.meta.*`, `process.*`. The scripts under `scripts/` are
-desktop CLIs and stay Bun.
+The scripts under `scripts/` are desktop CLIs and stay Bun; they import
+`src/host/bun_config.ts` and `src/host/bun_db.ts` directly.
 
-**Guard rail:** the worker bundle is built with `bun build --target browser`
-and must not contain `node:` imports. The build step greps the output and
-fails if it finds any, so a future core change that reaches for `node:fs`
-breaks CI, not the phone.
+**Guard rail:** `test/unit/core_portable.test.ts` bundles `src/core.ts` with
+`Bun.build({ target: 'browser' })`. It fails on any `node:`, `bun:` or bare
+Node builtin the graph reaches, and names the importing file. It hooks
+module resolution instead of grepping the output. A browser build rejects
+`bun:*` by itself, but it silently swaps `node:crypto` for
+crypto-browserify (~900 KB) and `node:fs` for an empty stub, which leaves
+nothing in the output to grep.
 
 ## 5. Storage
 
@@ -182,11 +198,14 @@ breaks CI, not the phone.
 The core types its handle as `Db`, an interface listing exactly what the
 code calls:
 
-- `query(sql)` → statement with `.get/.all/.run/.values`,
-- `exec`,
-- `run`,
+- `query(sql)` → statement with `.get/.all/.run`,
+- `exec` (runs every statement in the string, no binds),
 - `transaction(fn)` (returns a callable),
 - `close`.
+
+bun:sqlite's `Database.run` is not in the contract. Its signature does not
+fit a structural subset, and its one caller now uses `exec`, which is the
+same call in bun:sqlite.
 
 On Bun, `Database` satisfies `Db` structurally, so the desktop keeps the
 same driver and the same behavior. On Android, `WasmDb` implements `Db` over
@@ -266,19 +285,38 @@ already accepts (device compromise is out of scope).
 
 ### 6.1 One router for both hosts
 
-The routes table at `src/web/server.ts:343` stays as it is. A ~60-line
-router turns it into `fetch(Request)`:
+The routes table in `src/web/server.ts` (`createWebApp`) stays as it is.
+A ~150-line router (`src/web/router.ts`) turns it into `fetch(Request)`:
 
 - method maps,
 - `:param` segments into `req.params`,
-- the 404 fallback from `:1611`,
+- the 404 fallback,
 - **Bun's precedence: a static route beats a param route of the same
   shape.** This is load-bearing here: `/exit/dest/verify` and
   `/exit/dest/clear` have the same shape as `/exit/:txid/:vout`, and
   `/connections/new` as `/connections/:id`.
 
-A unit test walks every key in the table and asserts the matched handler for
-both the static and the param case.
+`test/unit/router.test.ts` does not restate Bun's rules. It runs the real
+table through Bun's native `routes` and through the router side by side,
+with probe handlers, and compares every answer:
+
+- paths: each route with its params filled; each param filled with every
+  literal at the same depth elsewhere (that is where precedence decides);
+  encoded params (`%2F`, `%20`, UTF-8); trailing-slash, empty-segment and
+  case variants;
+- methods: GET, POST, HEAD, PUT, DELETE, OPTIONS.
+
+Breaking HEAD→GET or the precedence order makes it fail. It also showed
+these Bun behaviors, now written in `src/web/router.ts`'s header:
+
+- matching is per method: `GET /exit/dest/verify` lands on
+  `/exit/:txid/:vout`, because the static route only has POST;
+- HEAD uses the GET handler;
+- params are decoded per segment, and an empty segment never matches.
+
+One difference stays. Bun's native router matched the raw request target;
+the router matches the parsed URL's pathname. They differ only for
+dot-segments, which browsers resolve before sending.
 
 Bun then runs `Bun.serve({ fetch: core.fetch })`. The desktop dispatches
 through the same router the phone does, so the router is exercised every
@@ -473,8 +511,8 @@ core change.
   SDK's crypto pins apply to the worker bundle too, because it is built from
   the same tree.
 - `bun build src/host/worker.ts --target browser` produces the bundle, plus
-  `sqlite3.wasm`, into the app's assets. The no-`node:` grep guard (§4.2)
-  runs here.
+  `sqlite3.wasm`, into the app's assets. The builtin tripwire (§4.2) runs
+  in the unit suite, before this step.
 - `android/` holds the Gradle project; the Kotlin is ~4 files
   (`HostService`, `LoopbackServer`, `MainActivity`, `BootReceiver`).
 - Distribution: signed APK sideload first, then zapstore (as cliprelay
@@ -487,7 +525,7 @@ Each phase ends green or the epic stops there.
 
 | phase | work | exit criteria |
 |---|---|---|
-| **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, `btoa`, config/fs/signals into `src/host/bun.ts` | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
+| **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, base64, config/fs/signals into the Bun host (`src/index.ts` + `src/host/bun_*.ts`) | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
 | **P1** WasmDb | adapter + dual-run suite | full suite green on both drivers |
 | **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
 | **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |

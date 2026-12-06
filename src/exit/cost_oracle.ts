@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { estimateExit } from './estimate'
 import type { SelectionCoin } from 'arkswap-core'
 
@@ -27,7 +27,7 @@ export const EXIT_REF_RATE_SAT_VB = 5
  * single-coin spend contaminates nothing); at worst we fail to concentrate wear
  * as tightly as we could.
  */
-export function makeExitCostOracle(db: Database): (coin: ExitCostKey) => number {
+export function makeExitCostOracle(db: Db): (coin: ExitCostKey) => number {
   const memo = new Map<string, number>()
   return (coin: ExitCostKey): number => {
     const key = `${coin.txid}:${coin.vout}`

@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from './db'
 import { generateSecretKey } from 'nostr-tools/pure'
 import { nip19 } from 'nostr-tools'
 import { bytesToHex, hexToBytes } from 'nostr-tools/utils'
@@ -26,14 +26,14 @@ function rowToAccount(row: AccountRow): Account {
   }
 }
 
-export function loadAccount(db: Database): Account | null {
+export function loadAccount(db: Db): Account | null {
   const row = db
     .query<AccountRow, []>('SELECT * FROM accounts ORDER BY id LIMIT 1')
     .get()
   return row ? rowToAccount(row) : null
 }
 
-export function createAccount(db: Database, privateKey: Uint8Array): Account {
+export function createAccount(db: Db, privateKey: Uint8Array): Account {
   if (privateKey.length !== 32) {
     throw new Error(`private key must be 32 bytes, got ${privateKey.length}`)
   }

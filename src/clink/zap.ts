@@ -16,7 +16,8 @@
 //
 // Spec: reference/nips/57.md, reference/CLINK/specs/clink-offers.md.
 
-import { createHash } from 'node:crypto'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import type { SimplePool } from 'nostr-tools/pool'
 import { finalizeEvent, verifyEvent, type EventTemplate, type NostrEvent } from 'nostr-tools/pure'
 
@@ -29,7 +30,7 @@ const ZAP_RECEIPT_KIND = 9735
  * the 9735 `description` tag, so SHA256(description) matches (NIP-57 App. E).
  */
 export function zapDescriptionHash(zapRequest: string): string {
-  return createHash('sha256').update(zapRequest, 'utf8').digest('hex')
+  return bytesToHex(sha256(utf8ToBytes(zapRequest)))
 }
 
 export type ZapValidation = { ok: true; relays: string[] } | { ok: false; reason: string }

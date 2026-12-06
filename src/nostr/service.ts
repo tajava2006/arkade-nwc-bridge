@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { Wallet } from '@arkade-os/sdk'
 import type { SimplePool } from 'nostr-tools/pool'
 import { finalizeEvent, type EventTemplate, type NostrEvent } from 'nostr-tools/pure'
@@ -35,7 +35,7 @@ interface NwcRequest {
 
 export interface NostrServiceDeps {
   cfg: Config
-  db: Database
+  db: Db
   wallet: Wallet
   /** Lightning rails; undefined = Ark-only (pay_invoice/make_invoice refuse). */
   lightning?: LightningRails

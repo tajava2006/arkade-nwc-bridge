@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { hex } from '@scure/base'
 import {
   ArkAddress,
@@ -59,7 +59,7 @@ export interface AtomicSendDeps {
   wallet: Wallet
   /** ASP (arkd) REST base — for server params + funding lookup. */
   arkServerUrl: string
-  db: Database
+  db: Db
   /** arkswapd's API base (no /v2 suffix). */
   arkswapdUrl: string
   /**
@@ -1193,7 +1193,7 @@ async function exitIfOutOfTime(deps: AtomicSendDeps, swap: AtomicSwapRow): Promi
 }
 
 /** Terminal state housekeeping: drop the lifecycle-owned vault row + orphaned proofs. */
-function releaseVaultRow(db: Database, txid: string, vout: number): void {
+function releaseVaultRow(db: Db, txid: string, vout: number): void {
   try {
     removeVtxo(db, txid, vout)
     gcOrphanProofs(db)

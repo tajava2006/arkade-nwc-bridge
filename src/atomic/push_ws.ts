@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { SqliteAtomicSwapRepository } from './repository'
 
 // Push channel for atomic swaps. arkswapd emits every swap state transition on
@@ -20,7 +20,7 @@ import { SqliteAtomicSwapRepository } from './repository'
 export interface PushWsDeps {
   /** ws(s):// endpoint. undefined disables the client (no-op handle). */
   url: string | undefined
-  db: Database
+  db: Db
   /** Fired when any subscribed swap transitions — caller re-reconciles. */
   onPoke: () => void
   log?: (msg: string) => void

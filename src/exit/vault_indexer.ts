@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import type { IndexerProvider, Outpoint, VtxoChain } from '@arkade-os/sdk'
 import { getProofPsbts, getVaultVtxo } from './vault'
 
@@ -19,7 +19,7 @@ function offlineUnavailable(method: string): never {
 }
 
 export class VaultIndexer implements IndexerProvider {
-  constructor(private readonly db: Database) {}
+  constructor(private readonly db: Db) {}
 
   async getVirtualTxs(txids: string[]): Promise<{ txs: string[] }> {
     const stored = getProofPsbts(this.db, txids)

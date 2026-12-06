@@ -12,7 +12,7 @@ import { SqliteAtomicSwapRepository } from '../../src/atomic'
 import { driveAtomicReceive, issueAtomicReceive } from '../../src/atomic/receive'
 import { BitcoindOnchainProvider, BitcoindRpc } from 'arkswap-core'
 import { findSpender } from 'arkswap-core'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 import { startExitEngine, type ExitEngine } from '../../src/exit/engine'
 import { getExitOp } from '../../src/exit/ops'
 

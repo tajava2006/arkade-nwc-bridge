@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { ChainTxType, type ChainTx } from '@arkade-os/sdk'
 import { danglingEntries } from './chain_order'
 
@@ -159,7 +159,7 @@ export type VaultVtxoSnapshot = Omit<VaultVtxo, 'syncedAt' | 'quarantinedAt' | '
  * each time (quarantine columns untouched), proof rows are insert-once.
  */
 export function storeVtxoWithProofs(
-  db: Database,
+  db: Db,
   vtxo: VaultVtxoSnapshot,
   proofs: VaultProofTx[],
 ): void {
@@ -210,14 +210,14 @@ export function storeVtxoWithProofs(
   })()
 }
 
-export function listVaultVtxos(db: Database): VaultVtxo[] {
+export function listVaultVtxos(db: Db): VaultVtxo[] {
   return db
     .query<VtxoRow, []>(`SELECT * FROM exit_vtxos ORDER BY expires_at ASC, txid, vout`)
     .all()
     .map(rowToVtxo)
 }
 
-export function getVaultVtxo(db: Database, txid: string, vout: number): VaultVtxo | null {
+export function getVaultVtxo(db: Db, txid: string, vout: number): VaultVtxo | null {
   const row = db
     .query<VtxoRow, [string, number]>(`SELECT * FROM exit_vtxos WHERE txid = ? AND vout = ?`)
     .get(txid, vout)
@@ -229,7 +229,7 @@ export function getVaultVtxo(db: Database, txid: string, vout: number): VaultVtx
  * simply absent — the caller decides whether that's fetch work (ProofSync)
  * or a hard error (the exit engine's stub indexer).
  */
-export function getProofPsbts(db: Database, txids: string[]): Map<string, string> {
+export function getProofPsbts(db: Db, txids: string[]): Map<string, string> {
   const out = new Map<string, string>()
   const q = db.query<{ psbt_base64: string }, [string]>(
     `SELECT psbt_base64 FROM exit_proof_txs WHERE txid = ?`,
@@ -242,7 +242,7 @@ export function getProofPsbts(db: Database, txids: string[]): Map<string, string
 }
 
 /** Non-commitment chain txids that have no stored proof yet — ProofSync's fetch list. */
-export function missingProofTxids(db: Database, chain: ChainTx[]): string[] {
+export function missingProofTxids(db: Db, chain: ChainTx[]): string[] {
   const wanted = proofTxidsOf(chain)
   const stored = getProofPsbts(db, wanted)
   return wanted.filter((txid) => !stored.has(txid))
@@ -257,7 +257,7 @@ export function missingProofTxids(db: Database, chain: ChainTx[]): string[] {
  * being unexitable — two of three mainnet vtxos sat like that until 2026-08-22
  * (F22). Whatever gates an exit has to ask both questions.
  */
-export function isVtxoExitReady(db: Database, txid: string, vout: number): boolean {
+export function isVtxoExitReady(db: Db, txid: string, vout: number): boolean {
   const vtxo = getVaultVtxo(db, txid, vout)
   if (!vtxo) return false
   return missingProofTxids(db, vtxo.chain).length === 0 && danglingEntries(vtxo.chain).length === 0
@@ -268,7 +268,7 @@ export function isVtxoExitReady(db: Database, txid: string, vout: number): boole
  * locally-judged expiry, or an explicit operator forget) — ProofSync's GC is
  * the sole automated caller and it gates on classifyDisappearance.
  */
-export function removeVtxo(db: Database, txid: string, vout: number): boolean {
+export function removeVtxo(db: Db, txid: string, vout: number): boolean {
   const res = db.query(`DELETE FROM exit_vtxos WHERE txid = ? AND vout = ?`).run(txid, vout)
   return res.changes > 0
 }
@@ -281,7 +281,7 @@ export function removeVtxo(db: Database, txid: string, vout: number): boolean {
  * race); the reason is refreshed to the latest classification. Returns true
  * only when the row was newly flagged, so re-confirming passes don't re-log.
  */
-export function quarantineVtxo(db: Database, txid: string, vout: number, reason: string): boolean {
+export function quarantineVtxo(db: Db, txid: string, vout: number, reason: string): boolean {
   const wasFlagged =
     db
       .query<{ quarantined_at: number | null }, [string, number]>(
@@ -297,7 +297,7 @@ export function quarantineVtxo(db: Database, txid: string, vout: number, reason:
 }
 
 /** Server re-listed the vtxo (or evidence resolved it) — lift the flag. */
-export function clearQuarantine(db: Database, txid: string, vout: number): boolean {
+export function clearQuarantine(db: Db, txid: string, vout: number): boolean {
   const res = db
     .query(
       `UPDATE exit_vtxos SET quarantined_at = NULL, quarantine_reason = NULL
@@ -313,7 +313,7 @@ export function clearQuarantine(db: Database, txid: string, vout: number): boole
  * computation happens in code — solo-wallet scale (a few vtxos × ~100 txs)
  * doesn't justify a normalized ref table.
  */
-export function gcOrphanProofs(db: Database): number {
+export function gcOrphanProofs(db: Db): number {
   let removed = 0
   db.transaction(() => {
     const referenced = new Set<string>()
@@ -349,7 +349,7 @@ export function gcOrphanProofs(db: Database): number {
  * row's story is told on /exit (op pill), so counting or alarming on it here
  * would double-report a deliberate act; a 'failed' op hands the row back.
  */
-function exitOwnedOutpoints(db: Database): Map<string, string> {
+function exitOwnedOutpoints(db: Db): Map<string, string> {
   return new Map(
     db
       .query<{ txid: string; vout: number; state: string }, []>(
@@ -361,7 +361,7 @@ function exitOwnedOutpoints(db: Database): Map<string, string> {
 }
 
 export function listMaturedBetrayals(
-  db: Database,
+  db: Db,
   graceSec: number,
   nowSec: number = Math.floor(Date.now() / 1000),
 ): { outpoint: string; reason: string | null }[] {
@@ -381,7 +381,7 @@ export function listMaturedBetrayals(
 }
 
 export function vaultStats(
-  db: Database,
+  db: Db,
   nowSec: number = Math.floor(Date.now() / 1000),
   graceSec = 0,
 ): VaultStats {

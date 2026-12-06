@@ -27,7 +27,7 @@ import {
   type SharedVtxo,
 } from '../../src/atomic'
 import { refundAtomicSend } from '../../src/atomic/send'
-import { openDatabase } from '../../src/db'
+import { openDatabase } from '../../src/host/bun_db'
 
 // The poisoned-txid false refund (mainnet 2026-07-17), ported from the SDK 0.4
 // spike onto the solver harness (P5). The refund arkTx is deterministic and

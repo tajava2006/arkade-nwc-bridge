@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { Db } from '../db'
 import { hex } from '@scure/base'
 import {
   ChainTxType,
@@ -147,7 +147,7 @@ export function esploraReader(baseUrl: string, timeoutMs = 5_000): EsploraReader
 }
 
 export interface BoostDeps {
-  db: Database
+  db: Db
   identity: Identity
   network: Network
   explorer: OnchainProvider
@@ -233,7 +233,7 @@ function anchorIndexOf(tx: Transaction): number {
 }
 
 export function blocksWaitingOf(
-  db: Database,
+  db: Db,
   stepTxid: string,
   tipHeight: number | null,
 ): number | null {
@@ -248,7 +248,7 @@ export function rbfFloor(old: MempoolTxInfo | null, newVb: number): number {
 }
 
 function loadProofTx(
-  db: Database,
+  db: Db,
   txid: string,
   vout: number,
   stepTxid: string,
