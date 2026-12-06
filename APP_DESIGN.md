@@ -18,7 +18,7 @@ that exists per platform is limited to **host glue**:
 - binding the storage engine,
 - HTTP ingress (how a UI request reaches the core),
 - process lifecycle (start, stop, restart, boot),
-- OS integrations (notifications, battery, network-change hints).
+- OS integrations (notifications, battery).
 
 A feature that would need a second implementation of core logic on one
 platform is dropped on that platform, not forked. (The user's rule: a
@@ -81,12 +81,20 @@ numbers: `spikes/android-host/README.md`.
   battery): 7.8 min of CPU, 5.4 MB in and 5.3 MB out over Wi-Fi. Deep-idle
   drain was 2.1 %/h that night, against 1.7–2.7 %/h on the eight nights
   before without the app. Timers slip, events don't (§8.5).
+- **Phone, quiet run (D-WS).** 31 h carried as usual, one request per
+  30 min, each to one relay in turn, so each socket sat idle an hour
+  between requests: 63/63 answered, p50 2.6 s, max 4.6 s. The extra second
+  over the overnight run is the idle radio waking. Six Wi-Fi ↔ cellular
+  handoffs. At every one, Chromium closed both sockets within 2 s of the
+  network change, and the subscriptions were back 6 s later. Sockets stayed
+  healthy on cellular for 2.6 h, 1.1 h and 5.5 h (11 requests in the last
+  stretch). A WebView update (158.0.8127.51 → .92) killed the app;
+  START_STICKY had it back in 2 s with the DB intact. Battery while out,
+  mostly on cellular: 6 mAh in 6.3 h, with the radio woken 76 times.
 
 **Not proven yet:**
 
-- Other OEMs' killers (**Q-OEM**). Samsung passed one night.
-- Half-open sockets (**D-WS**, §7.2). The night didn't test them: Wi-Fi
-  only, no network change, and a request every 2 min kept every path warm.
+- Other OEMs' killers (**Q-OEM**). Samsung passed 2 days.
 - Power-loss durability (**Q-POWER**, §5.3).
 - Storage eviction (**Q-STORE**, §5.3).
 - Battery cost (**Q-BATTERY**).
@@ -350,34 +358,47 @@ hosts:**
 - A browser WebSocket has no ping API. In the worker, nostr-tools falls back
   to REQ/EOSE probes. That reopens the non-EOSE-relay failure, and the SDK's
   SSE and arkswapd's ws have no probe at all.
-- On mobile, NAT and radio sleep make half-open sockets common. A half-open
-  socket never fires `onclose`, and our recovery (`persistent_sub` + relay
-  gate) keys on `onclose`.
+- On mobile, NAT, handoffs and radio sleep can leave a socket half-open. A
+  half-open socket never fires `onclose`, and our recovery (`persistent_sub`
+  + relay gate) keys on `onclose`.
 
-The overnight phone run didn't decide it. Wi-Fi only, no network change,
-and a request every 2 minutes kept NATs warm. The one close in 11 h was a
-clean close from the relay, recovered in 7 s. A quiet run is under way
-(from 2026-12-05): one request per 30 min, each to one relay in turn
-(`driver.ts --alternate`), with the phone carried as usual so Wi-Fi ↔
-cellular handoffs happen. The host logs which radio carries the default
-network. The signature of a half-open socket is timeouts that cluster on
-one relay and clear only at a network change or a restart.
+The two options were:
 
-- **(a)** Accept the fallback, and avoid non-EOSE relays in the defaults.
+- **(a)** Keep the browser WebSocket and accept the REQ/EOSE fallback.
 - **(b)** A host-provided WebSocket: OkHttp with `pingInterval` (Amber's
-  90 s), surfaced to the worker as a `WebSocket`-shaped class over the port.
-  This is glue under C1 — the core still sees `p.WebSocket`.
+  90 s), handed to the worker as a `WebSocket`-shaped class over the port.
 
-The SDK's SSE gets an idle-read watchdog in either case (core code: no bytes
-for N minutes → abort and let the SDK reconnect).
+**Decided (2026-12-06): (a).** The phone data (§3) settled it.
+
+- The common mobile case, a network handoff, didn't leave a half-open
+  socket once. Chromium closes every socket on a default-network change, so
+  `onclose` fires and `persistent_sub` plus the relay gate recover on their
+  own. That happened at 6 of 6 handoffs.
+- Idle sockets on a carrier network survived hours (5.5 h, two relays) with
+  no client-side liveness at all. The spike ran without `enablePing`.
+
+So no host WebSocket. The core keeps `enablePing: true` on both hosts. In
+the worker that becomes nostr-tools' dummy-REQ/EOSE probe every 29 s per
+relay. It catches what's left: a path that dies without a network change.
+The probe's battery cost is measured with the real core in P5. If it is too
+costly, the fix is the probe interval, as one value for both hosts, not a
+platform fork. Relays that don't answer EOSE stay out of the defaults.
+(b) is not built.
+
+The SDK's SSE still gets an idle-read watchdog. That is core code: no bytes
+for N minutes → abort, and let the SDK reconnect. arkswapd's push ws needs
+nothing. It is only an accelerator, and the 30 s reconciler is the backstop.
 
 ### 7.3 Network changes
 
-The host forwards Android's `NetworkCallback` as a hint. The core may then
-reset relay-gate backoff and re-issue subscriptions instead of waiting out a
-5-minute cap after every lift ride. The relay gate's anti-hammering rule
-(the reason for the 2026-10 IP blocks) stays core and unchanged; the hint
-only shortens a wait, it never adds a connection attempt per event.
+Nothing to add. Chromium already closes the sockets when the default
+network changes, and the core's existing recovery takes it from there. In
+the quiet run the subscriptions were back 6 s after each handoff. The gate
+was at its first 5 s step, because a connection that holds 60 s resets the
+count. An earlier draft had the host forward `NetworkCallback` as a hint to
+reset the backoff. Dropped: the data shows no wait for it to shorten. The
+relay gate's anti-hammering rule (the reason for the 2026-10 IP blocks)
+stays core and unchanged.
 
 ## 8. Lifecycle
 
@@ -470,7 +491,7 @@ Each phase ends green or the epic stops there.
 | **P1** WasmDb | adapter + dual-run suite | full suite green on both drivers |
 | **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
 | **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |
-| **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; D-WS implemented | drill green; decisions recorded here |
+| **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |
 | **P5** soak | user's phone, mainnet, small amounts, a week | no missed NWC/CLINK request attributable to the host; battery cost recorded |
 
 ## 12. Risks and open questions
@@ -480,16 +501,19 @@ Each phase ends green or the epic stops there.
   5.4 h of deep Doze, battery-exempt (§3). Other OEMs are untested. If one
   hits it: guide the user to exempt the app. A design change can't fix an
   OEM that ignores the platform contract.
-- **D-WS** — half-open sockets on mobile (§7.2).
+- **D-WS** — half-open sockets on mobile. Decided (a), with no host
+  WebSocket (§7.2).
 - **Q-POWER / Q-STORE** — §5.3.
 - **Q-BATTERY** — always-on sockets (2–4 relays, arkd SSE, arkswapd ws). Amber
   carries a similar load. The spike's load (2 relays, 330 requests, a DB
-  write every 30 s) cost 20.3 mAh in 12 h, inside night-to-night noise (§3).
-  The real core adds the SSE, the ws and more relays. Re-measure in P5.
+  write every 30 s) cost 20.3 mAh in 12 h, inside night-to-night noise, and
+  6 mAh in 6.3 h out on cellular (§3). The real core adds the SSE, the ws,
+  more relays and the 29 s probes (§7.2). Re-measure in P5.
 - **Q-POLICY** — Play `specialUse` review. Irrelevant for sideload or
   zapstore.
 - **WebView updates** — a WebView package update kills the app process;
-  START_STICKY brings it back (same path as a kill). The WebView version is
+  START_STICKY brings it back (same path as a kill). Seen on the phone:
+  back 2 s after the update. The WebView version is
   outside our control: the floor is Chrome ≥ 102 for sync access handles,
   and the host refuses to start the core below it with a clear message.
 - **Accepted limits** (same as an offline desktop bridge):

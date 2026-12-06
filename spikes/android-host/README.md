@@ -75,25 +75,30 @@ battery-exempt (user whitelist, standby bucket EXEMPTED). Swiped away at
 | reboot, unlock only | kernel up ≈10:46, `BOOT_COMPLETED` → service at 10:48:02, worker serving 3 s later; caught the request sent 14 s earlier (nos.lol still held the ephemeral event); the one sent mid-reboot timed out. 35/35 answered in the next hour |
 | battery | batterystats: **20.3 mAh** for 12 h 9 min as a FGS (0.46 % of 4,370 mAh) — CPU u 2m41s + s 5m09s, Wi-Fi 5.4 MB in / 5.3 MB out, 4.7 min of wake locks. Deep-idle drain that night 2.13 %/h (1 % per 28 min) vs 1.66–2.66 %/h on the eight nights before without the app. The 77 → 40 % overnight was the owner's use and normal idle |
 
-Still open: other OEMs (Xiaomi etc.), power loss (a kill keeps the page
-cache; a dead battery doesn't), and half-open sockets. On a phone with a PIN,
+Still open after this night: other OEMs (Xiaomi etc.), power loss (a kill
+keeps the page cache; a dead battery doesn't), and half-open sockets (the
+quiet run below). On a phone with a PIN,
 `BOOT_COMPLETED` arrives only after the first unlock (app data is
 credential-encrypted).
 
-**Quiet run (from 2026-12-05 12:00 KST)** — the D-WS test: one request per
-30 min, each to a single relay in turn (`--alternate`), so a socket sits
-idle for an hour between its requests. The phone is carried as usual, so
-Wi-Fi ↔ cellular handoffs happen; the service logs `network now <id>
-wifi|cellular`. A half-open socket shows up as one relay's requests timing
-out until a network change or restart.
+## Results — phone quiet run (2026-12-05 11:58 → 12-06 19:21 KST, the D-WS test)
 
-CORS, found on the way to S3: stock arkd answers `Access-Control-Allow-Origin:
-*` itself (`internal/interface/grpc/service.go` `router`), so a third-party
-ASP is reachable from the WebView origin. Ours isn't, only because the
-`ark.` nginx block still hides arkd's header and pins the retired `wallet.`
-origin; arkswapd sends no CORS at all. S3 went through `cors-proxy.ts`
-(spike plumbing — hence the loopback cleartext/mixed-content allowances in
-the manifest and `HostService`).
+Same phone, carried as usual (home, out, back; Wi-Fi ↔ cellular handoffs
+as they came). Driver `--every 1800 --alternate`: one request per
+30 min, each to a single relay in turn, so each phone-side socket sat idle
+an hour between its requests. The spike runs **without** `enablePing`, so
+nothing on the client probes liveness.
+
+| | result |
+|---|---|
+| answered | **63/63, 0 timeouts**, p50 2.6 s, p95 3.3 s, max 4.6 s. The phone-side receive lag rose from ~0.2 s to ~1 s against the overnight run: the radio wakes from idle |
+| handoffs | 6 (12-05 12:11 W→C, 14:48 C→W, 17:00 W→C, 18:03 C→W; 12-06 13:54 W→C, 19:21 C→W). **Every time, Chromium closed both sockets within 2 s of the network event** (`sub closed` right after `network now`), and both subs were back ~6 s later. Not one half-open socket |
+| idle on cellular | sockets held 2.6 h, 1.1 h and 5.5 h on cellular; the 5.5 h stretch had 11 requests, alternating relays, all answered |
+| WebView update | Play updated WebView 158.0.8127.51 → .92 at 16:05:59 → app killed → START_STICKY at 16:06:01 (`systemRestart=true`), `boot=4`, invariant held |
+| deep Doze | several windows both nights; no effect on answers |
+| battery (out, mostly cellular) | since the 12-06 13:08 charge, 6.3 h: **5.96 mAh** (0.14 %), mobile radio active 3 m 39 s over 76 wake-ups, 309 KB in / 211 KB out; the phone drained 1,523 mAh in that time |
+
+Verdict for D-WS: (a), keep the browser WebSocket (APP_DESIGN §7.2).
 
 ## Run
 
