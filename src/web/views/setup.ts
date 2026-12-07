@@ -40,7 +40,7 @@ export function setupView(args?: {
         treat it as a wallet for small, everyday spending amounts only.
       </div>
 
-      <p>This bridge needs the Ark server it will talk to, that server's Lightning swap server, and an Ark identity (nsec). All are set once, here. The <strong>server choice is then locked to this wallet</strong> — changing it means draining the funds and starting over from a fresh database (there is no multi-server wallet). The nsec is stored in this machine's SQLite file and never sent to the browser again after this flow.</p>
+      <p>This bridge needs the Ark server it will talk to, that server's Lightning swap server, and an Ark identity (nsec). All are set once, here. The <strong>server choice is then locked to this wallet</strong> — changing it means draining the funds and starting over from a fresh database (there is no multi-server wallet). The nsec is stored in this bridge's SQLite database. No page shows it again after this flow; the one way it leaves is inside the database copy the Backup tab downloads.</p>
 
       ${args?.error ? html`<p style="color:#c00"><strong>${args.error}</strong></p>` : null}
 
@@ -100,7 +100,7 @@ export function setupGeneratedView(args: { nsec: string }): RawHtml {
 
       <h2>Your nsec</h2>
       <pre>${args.nsec}</pre>
-      <p class="bad">This is the only time the web UI shows the nsec — a browser is the least trusted surface on this machine, so it is deliberately never sent here again. It lives (hex-encoded) in <code>./data/bridge.sqlite</code>; run <code>bun run show-nsec</code> in the bridge directory whenever you need it back in nsec form.</p>
+      <p class="bad">This is the only time a page shows the nsec — a browser is the least trusted surface on this machine, so it is deliberately not shown here again. It lives (hex-encoded) in the bridge's database: the Backup tab downloads a copy of the whole database, and on a desktop <code>bun run show-nsec</code> in the bridge directory prints the key in nsec form.</p>
       <p class="muted">This key is also a full nostr identity. A good backup home is a nostr signer on your phone — <a href="https://github.com/greenart7c3/Amber">Amber</a> (Android) or Clave (iOS) — which stores it encrypted and lets you use the same identity across nostr apps later.</p>
 
       <p><a href="/">Continue to dashboard →</a></p>

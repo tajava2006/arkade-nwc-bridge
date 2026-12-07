@@ -3,7 +3,7 @@ import { nip19 } from 'nostr-tools'
 import type { Config } from '../../src/config'
 import { ARK_SERVER_URL, ARKSWAPD_URL } from '../../src/defaults'
 import type { ServerSet } from '../../src/server_config'
-import { createAccount } from '../../src/account'
+import { createAccount, loadAccount } from '../../src/account'
 import type { AppStateRef } from '../../src/web/server'
 import { startWebServer, type WebServer } from '../../src/host/bun_web'
 import type { NostrService } from '../../src/nostr/service'
@@ -223,6 +223,28 @@ describe('web server', () => {
       const body = await (await fetch(`${base}${path}`)).text()
       expect(body).not.toContain(nip19.nsecEncode(sk))
     }
+  })
+
+  test('/backup downloads the database behind the CSRF guard', async () => {
+    if (!loadAccount(temp.db)) createAccount(temp.db, new Uint8Array(32).fill(7))
+    const page = await (await fetch(`${base}/backup`)).text()
+    expect(page).toContain('action="/backup/download"')
+
+    expect((await fetch(`${base}/backup/download`)).status).toBe(404) // no GET
+    const foreign = await fetch(`${base}/backup/download`, { method: 'POST', headers: { origin: 'https://evil.example' } })
+    expect(foreign.status).toBe(403)
+
+    // No Origin, like every other POST in this file (CFG.httpPort is 0 here).
+    const res = await fetch(`${base}/backup/download`, { method: 'POST', redirect: 'manual' })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="bridge-npub1[a-z0-9]{7}-\d{8}-\d{6}\.sqlite"$/)
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    expect(new TextDecoder().decode(bytes.subarray(0, 15))).toBe('SQLite format 3')
+    // The image is the live database: the account the earlier test created is in it.
+    const { Database } = await import('bun:sqlite')
+    const copy = Database.deserialize(bytes)
+    expect(copy.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM accounts').get()?.n).toBe(1)
+    copy.close()
   })
 
   test('connection detail returns 404 for nonexistent id', async () => {

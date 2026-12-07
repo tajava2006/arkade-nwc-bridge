@@ -106,8 +106,14 @@ src/
                                (data/config.json discovery, dbPath),
                                bun_db.ts (bun:sqlite file + WAL), bun_web.ts
                                (Bun.serve over the core's fetch). Android:
-                               wasm_db.ts (Db over sqlite-wasm, matched to
-                               bun:sqlite by test/unit/wasm_db.test.ts)
+                               worker.ts (the worker entry: WasmDb on OPFS,
+                               Platform, "Starting…" until the core is up),
+                               port_ingress.ts (message port ↔ Request/
+                               Response framing, APP_DESIGN.md §6.2),
+                               worker_page.ts (the service page: starts the
+                               worker, hands it the port), wasm_db.ts (Db
+                               over sqlite-wasm, matched to bun:sqlite by
+                               test/unit/wasm_db.test.ts)
   nostr/
     connections.ts           — connections table CRUD + URI builder;
                                Connection.relays persisted per row
@@ -191,8 +197,12 @@ src/
                                compares the two); seeOther = relative 303
     qr.ts                    — `qr` package wrapper (SVG)
     views/                   — server-rendered pages incl. setup.ts,
-                               degraded.ts, exit.ts + exit_detail.ts;
-                               layout.ts injects the SSE client JS
+                               degraded.ts, exit.ts + exit_detail.ts,
+                               backup.ts (the Backup tab: POST
+                               /backup/download = the whole DB, rollback-
+                               journal image, CSRF-guarded — the one way the
+                               nsec leaves after /setup); layout.ts injects
+                               the SSE client JS
 packages/                    — bun workspace packages (root package.json `workspaces`)
   arkswap-core/              — the swap PROTOCOL, shared by both ends: 4-leaf
                                shared vtxo + VHTLC scripts, tx builders/presigns,
@@ -212,6 +222,13 @@ packages/                    — bun workspace packages (root package.json `work
                                own float, onchain.ts enforces the VHTLC on chain,
                                lnd/internal.ts settles one user paying another's
                                invoice on the two rows (no Lightning)
+android/                     — the Android host (APP_DESIGN.md): Gradle
+                               project, Kotlin HostService (FGS owning the
+                               engine's WebView) + LoopbackServer (token-
+                               gated HTTP on 127.0.0.1 → the worker's port;
+                               captures attachment responses for SAF) +
+                               MainActivity (the UI WebView). build.sh
+                               bundles src/host/worker*.ts into the assets
 scripts/
   show-nsec.ts               — recovery: print npub/nsec from sqlite
   show-btc-key.ts            — recovery: same key as WIF + tr() descriptor
@@ -228,6 +245,7 @@ bun run start          # plain run
 bun run typecheck      # tsc --noEmit
 bun run test           # unit + nostr + integration on bun:sqlite
 bun run test:wasm      # the same files on sqlite-wasm (the Android driver)
+android/build.sh [install]   # worker bundle → assets → debug APK
 ```
 
 Tests open databases only through `test/helpers/db.ts` (`openTempDb` /
