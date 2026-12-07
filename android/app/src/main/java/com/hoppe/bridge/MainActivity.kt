@@ -13,6 +13,7 @@ import android.os.Looper
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
     private var waitedMs = 0
     private var origin: String? = null
     private var pendingDownload: File? = null
+    private var pendingChooser: ValueCallback<Array<Uri>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +100,24 @@ class MainActivity : Activity() {
                 HostLog.append(this@MainActivity, "ui ${m.messageLevel()} ${m.message()}")
                 return true
             }
+
+            // <input type="file"> (the /setup restore): the system picker.
+            override fun onShowFileChooser(
+                view: WebView,
+                callback: ValueCallback<Array<Uri>>,
+                params: FileChooserParams,
+            ): Boolean {
+                pendingChooser?.onReceiveValue(null)
+                pendingChooser = callback
+                return try {
+                    startActivityForResult(params.createIntent(), CHOOSE_REQUEST)
+                    true
+                } catch (_: ActivityNotFoundException) {
+                    pendingChooser = null
+                    Toast.makeText(this@MainActivity, "No app to pick files with", Toast.LENGTH_LONG).show()
+                    false
+                }
+            }
         }
     }
 
@@ -144,6 +164,11 @@ class MainActivity : Activity() {
 
     @Deprecated("Activity.onActivityResult")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == CHOOSE_REQUEST) {
+            pendingChooser?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            pendingChooser = null
+            return
+        }
         if (requestCode != SAVE_REQUEST) return super.onActivityResult(requestCode, resultCode, data)
         val file = pendingDownload ?: return
         pendingDownload = null
@@ -174,5 +199,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val SAVE_REQUEST = 1
+        private const val CHOOSE_REQUEST = 2
     }
 }

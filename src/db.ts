@@ -489,6 +489,16 @@ const MIGRATIONS: readonly Migration[] = [
     // Ark-only (such a row had no way to name its swap server).
     sql: `ALTER TABLE bridge_server ADD COLUMN arkswapd_url TEXT;`,
   },
+  {
+    version: 8,
+    description: "a send's fee on its atomic swap row, for the crash-window settle",
+    // arkswapd's fee (sats) for a send, fixed at init. The NWC row is settled
+    // from the swap row when the handler never returned (reconcileAtomicSendRows);
+    // without it that settle booked fees_paid 0 and left the fee out of the
+    // budget counter (found by the kill-storm drill). NULL on rows from
+    // before, and on receives (1:1).
+    sql: `ALTER TABLE atomic_swaps ADD COLUMN fee INTEGER;`,
+  },
 ]
 
 /**

@@ -23,7 +23,10 @@ const page = globalThis as unknown as {
     onerror: ((e: { message: string; filename: string; lineno: number }) => void) | null
   }
   MessageChannel: new () => { port1: Port; port2: Port }
-  navigator: { userAgent: string }
+  navigator: {
+    userAgent: string
+    storage?: { persist(): Promise<boolean>; estimate(): Promise<{ usage?: number; quota?: number }> }
+  }
 }
 
 const out = (line: string): void => {
@@ -70,3 +73,19 @@ page.addEventListener('message', (e) => {
   }
 })
 out(`page: loaded (${page.navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0] ?? page.navigator.userAgent})`)
+
+// Ask for persistent storage, for the record: WebView refuses it
+// (AwPermissionManager denies PERSISTENT_STORAGE), so the database stays
+// evictable on low disk and the service's account record is the guard
+// (APP_DESIGN.md §5.3). persist() exists on pages only, not in workers.
+const storage = page.navigator.storage
+if (storage) {
+  void Promise.all([storage.persist(), storage.estimate()])
+    .then(([persisted, est]) =>
+      out(
+        `page: storage persist=${persisted} usage=${Math.round((est.usage ?? 0) / 1024)} KB ` +
+          `quota=${Math.round((est.quota ?? 0) / 1048576)} MB`,
+      ),
+    )
+    .catch((err: unknown) => out(`WARN page: storage persist/estimate failed: ${String(err)}`))
+}

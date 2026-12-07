@@ -7,7 +7,10 @@
 // No polyfills import: the bun ESM-warming trap doesn't exist in a browser
 // bundle, and a worker has EventSource and WebSocket natively.
 import sqlite3InitModule, { type Sqlite3Static } from '@sqlite.org/sqlite-wasm'
+import { getPublicKey, nip19 } from 'nostr-tools'
+import { loadAccount } from '../account'
 import { configFrom, type ConfigOverrides } from '../config'
+import type { Db } from '../db'
 import { createBridge, type Bridge } from '../core'
 import { html, type RawHtml } from '../lib/html'
 import { servePort, type MessagePortLike, type PortIngress } from './port_ingress'
@@ -20,6 +23,12 @@ export interface WorkerInit {
   httpPort: number
   /** files/config.json from app storage, if a developer put one there; {} otherwise. */
   overrides: ConfigOverrides
+  /**
+   * The npub the service last heard this worker report (files/account.json),
+   * kept outside the WebView's storage. Set while the database has no
+   * account means the storage went away underneath (APP_DESIGN.md §5.3).
+   */
+  account: string | null
 }
 
 // The worker has no console of its own anyone reads; the page forwards these
@@ -51,6 +60,10 @@ const DB_FILE = '/bridge.sqlite3'
 const STOP_DEADLINE_MS = 3_000
 
 let bridge: Bridge | null = null
+let sqlite: Sqlite3Static | null = null
+let db: Db | null = null
+// The npub the service has on record (files/account.json), outside this storage.
+let reported: string | null = null
 let bootError: string | null = null
 let ingress: PortIngress | null = null
 
@@ -72,15 +85,37 @@ scope.addEventListener('message', (e) => {
 console.log('worker: loaded, waiting for init')
 
 async function boot(init: WorkerInit): Promise<void> {
-  const db = await openDb()
+  const opened = await openDb()
+  db = opened
+  reported = init.account
   const config = { ...configFrom(init.overrides), httpBind: '127.0.0.1', httpPort: init.httpPort }
   bridge = await createBridge({
     config,
     readOverrides: () => init.overrides,
-    openDb: () => db,
+    openDb: () => opened,
+    knownAccount: init.account,
+    openImage: (bytes) => WasmDb.deserialize(sqlite!, bytes),
     WebSocket,
   })
   console.log(`worker: core up after ${Date.now() - startedAt} ms`)
+  reportAccount()
+}
+
+const currentNpub = (): string | null => {
+  const account = db ? loadAccount(db) : null
+  return account ? nip19.npubEncode(getPublicKey(account.privateKey)) : null
+}
+
+// Tells the service which account this storage holds, whenever that changes,
+// so the next start can tell a vanished storage from a new install (the
+// core's knownAccount). Only ever a new account: nothing in the app removes
+// one, and Android's "Clear storage" removes the service's record with it.
+function reportAccount(): void {
+  const npub = currentNpub()
+  if (!npub || npub === reported) return
+  reported = npub
+  ingress?.send({ t: 'account', npub })
+  console.log(`worker: account ${npub} reported to the service`)
 }
 
 // OPFS through the SAH pool VFS: synchronous file handles, so the core's
@@ -96,6 +131,7 @@ async function openDb(): Promise<WasmDb> {
     locateFile: (f) => new URL(f, scope.location.href).href,
     printErr: (s) => console.warn(`sqlite: ${s}`),
   })
+  sqlite = sqlite3
   const pool = await installPool(sqlite3)
   const db = new WasmDb(sqlite3, new pool.OpfsSAHPoolDb(DB_FILE))
   // Rollback journal (WAL on OPFS is exclusive-lock-only at best) — and with
@@ -128,7 +164,16 @@ async function installPool(sqlite3: Sqlite3Static) {
 }
 
 function handle(req: Request): Response | Promise<Response> {
-  if (bridge) return bridge.fetch(req)
+  if (bridge) {
+    // A POST is what can create an account (/setup, /setup/import).
+    if (req.method === 'POST') {
+      return Promise.resolve(bridge.fetch(req)).then((res) => {
+        reportAccount()
+        return res
+      })
+    }
+    return bridge.fetch(req)
+  }
   if (bootError) {
     return page(
       500,

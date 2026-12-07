@@ -52,8 +52,9 @@ describe('database migrations', () => {
     // collapsed the original 16; v2 = atomic sub-dust swaps; v3 = atomic
     // swaps in the exit vault — source column + script-rebuild params;
     // v4 = fresh-start server selection, the bridge_server single row;
-    // v5 = unified wallet history + boarding watermark.)
-    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    // v5 = unified wallet history + boarding watermark; v6 = VHTLC sends;
+    // v7 = arkswapd in bridge_server; v8 = a send's fee on its swap row.)
+    expect(rows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
   })
 
   test('re-opening the same db is idempotent (no double-apply)', () => {
@@ -61,7 +62,7 @@ describe('database migrations', () => {
     const count = db2
       .query<{ c: number }, []>('SELECT COUNT(*) AS c FROM schema_migrations')
       .get()
-    expect(count?.c).toBe(7)
+    expect(count?.c).toBe(8)
   })
 
   test('a DB from a newer epoch (or pre-reset) is refused, not migrated over', () => {

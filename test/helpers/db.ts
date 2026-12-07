@@ -38,6 +38,11 @@ export function openMemoryDb(): Db {
   return TEST_DB_DRIVER === 'wasm' ? openWasmMemoryDb() : new Database(':memory:')
 }
 
+/** A whole-file image opened in memory on the test's driver (Platform.openImage). */
+export function openImageDb(bytes: Uint8Array): Db {
+  return TEST_DB_DRIVER === 'wasm' ? WasmDb.deserialize(sqlite3!, bytes) : Database.deserialize(bytes)
+}
+
 export interface TempDb {
   /** Schema applied, as the bridge opens it. */
   db: Db

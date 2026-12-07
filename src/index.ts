@@ -4,7 +4,7 @@ import './polyfills'
 
 import { createBridge } from './core'
 import { loadConfig, readOverridesFile } from './host/bun_config'
-import { openBunDb } from './host/bun_db'
+import { openBunDb, openBunImage } from './host/bun_db'
 import { serveWeb } from './host/bun_web'
 import { PingableWebSocket } from './nostr/ping_ws'
 
@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     config: cfg,
     readOverrides: () => readOverridesFile().overrides,
     openDb: () => openBunDb(cfg.dbPath),
+    openImage: openBunImage,
     WebSocket: PingableWebSocket,
   })
 

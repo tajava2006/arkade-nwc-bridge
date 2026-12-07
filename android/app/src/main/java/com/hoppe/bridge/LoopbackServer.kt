@@ -76,6 +76,9 @@ class LoopbackServer(
     /** A finished download: the file (delete it when done), its name and type. */
     @Volatile var onDownload: ((File, String, String) -> Unit)? = null
 
+    /** The worker reported the account its storage holds (an npub). */
+    @Volatile var onAccount: ((String) -> Unit)? = null
+
     fun start() {
         thread(name = "loopback-accept", isDaemon = true) {
             while (running) {
@@ -150,6 +153,7 @@ class LoopbackServer(
                 responses[f.getInt("id")]?.offer(Frame.Head(f.getInt("status"), list))
             }
             "stopped" -> stopped.countDown()
+            "account" -> f.optString("npub").takeIf { it.startsWith("npub1") }?.let { onAccount?.invoke(it) }
             "end" -> responses[f.getInt("id")]?.offer(Frame.End)
             "error" -> responses[f.getInt("id")]?.offer(Frame.Error(f.optString("message")))
         }

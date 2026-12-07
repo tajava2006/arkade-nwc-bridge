@@ -308,10 +308,11 @@ small marker slots. No client framework, no build step.
   bookkeeping in the same sqlite file rebuild from on-chain/indexer
   state on each boot, but the nsec doesn't — if you lose the
   sqlite file you lose access to the funds at its Ark address.
-  The web UI shows the nsec only once, on the setup screen (the
-  Backup tab downloads a copy of the whole sqlite file, key
-  included, taken while the bridge runs); after
-  that recover it with `bun run show-nsec` (reads the hex secret
+  The web UI shows the nsec on the setup screen, and after that
+  only on the Backup tab when you ask and confirm (the same tab
+  downloads a copy of the whole sqlite file, key included, taken
+  while the bridge runs, and restores one at `/setup` on a fresh
+  bridge). From a shell, `bun run show-nsec` prints it (reads the hex secret
   from the sqlite file — the live one, or pass another sqlite path,
   e.g. a backup copy or a docker volume dir, as an argument — and
   prints it as `nsec1…`/`npub1…`). Since

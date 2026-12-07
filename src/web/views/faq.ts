@@ -240,7 +240,8 @@ export function faqView(): RawHtml {
       <p>
         One secret: the nsec. It is both the wallet key (all VTXOs, the boarding
         address, the exit fuel) and the Nostr identity (NWC connections, the noffer).
-        <code>bun run show-nsec</code> prints it. As long as the Ark server is
+        The <a href="/backup#keys">Backup tab</a> shows it when you confirm, and on a
+        desktop <code>bun run show-nsec</code> prints it. As long as the Ark server is
         cooperative you don't need to separately back up the exit proofs — the bridge
         re-mirrors them from the server on any fresh start, out of that one secret.
       </p>
@@ -251,8 +252,9 @@ export function faqView(): RawHtml {
         way the key leaves at all. Anyone holding the file holds the wallet.
       </p>
       <p>
-        <code>bun run show-btc-key</code> prints the <em>same</em> key as WIF +
-        descriptor. It isn't a second thing to back up — it's the same secret in
+        <em>Show as a Bitcoin key</em> on the Backup tab (or
+        <code>bun run show-btc-key</code> on a desktop) gives the <em>same</em> key as
+        WIF + descriptor. It isn't a second thing to back up — it's the same secret in
         different clothing, there for one specific job: importing into any onchain
         descriptor wallet to directly reclaim the <strong>exit-fuel</strong> coins (the
         onchain sats that pay for CPFP/sweep during an exit) without this bridge. If you

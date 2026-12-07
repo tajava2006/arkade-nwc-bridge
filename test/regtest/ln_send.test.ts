@@ -163,8 +163,9 @@ describe.skipIf(!ARKSWAPD_URL)('LN send core on regtest', () => {
     const r = row('evt-4')
     expect(r.state).toBe('settled')
     expect(sha256(r.preimage!)).toBe(inv.r_hash)
-    // The crash path books the reserved principal; the atomic row keeps no fee.
-    expect(spent() - before).toBe(4_000_000)
+    // The crash path books what left the wallet, fee included (db.ts v8).
+    expect(r.fees_paid_msat).toBe(20_000) // ceil(4,000 × 0.5%)
+    expect(spent() - before).toBe(4_020_000)
   }, 300_000)
 
   test('Lightning empties the wallet (SM-90); amounts that would strand sub-dust change are refused first', async () => {

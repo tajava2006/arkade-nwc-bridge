@@ -22,6 +22,11 @@ export function openBunDb(path: string): Database {
   return db
 }
 
+/** An in-memory copy of a whole-file image (the /setup import). */
+export function openBunImage(bytes: Uint8Array): Database {
+  return Database.deserialize(bytes)
+}
+
 /**
  * openBunDb + the schema, for desktop-only callers that open their own handle
  * (tests, scripts). Returns bun:sqlite's own class so they keep its full API.

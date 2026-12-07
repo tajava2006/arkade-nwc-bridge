@@ -216,8 +216,8 @@ describe('web server', () => {
     // Deterministic, valid (non-zero, < n) secp256k1 key for stable assertions.
     const sk = new Uint8Array(32).fill(7)
     createAccount(temp.db, sk)
-    // The settings page used to render npub + nsec; the browser is the least
-    // trusted surface, so the route was removed (backup path: show-nsec script).
+    // The settings page used to render npub + nsec on every visit. Now no GET
+    // does: only a confirmed POST to /backup/key (tested below).
     expect((await fetch(`${base}/settings`)).status).toBe(404)
     for (const path of ['/', '/connections']) {
       const body = await (await fetch(`${base}${path}`)).text()
@@ -245,6 +245,38 @@ describe('web server', () => {
     const copy = Database.deserialize(bytes)
     expect(copy.query<{ n: number }, []>('SELECT COUNT(*) AS n FROM accounts').get()?.n).toBe(1)
     copy.close()
+  })
+
+  test('/backup/key shows the key only on a confirmed, same-origin POST, never cached', async () => {
+    if (!loadAccount(temp.db)) createAccount(temp.db, new Uint8Array(32).fill(7))
+    const sk = loadAccount(temp.db)!.privateKey
+    const nsec = nip19.nsecEncode(sk)
+    const page = await (await fetch(`${base}/backup`)).text()
+    expect(page).toContain('action="/backup/key"')
+    expect(page).not.toContain(nsec)
+
+    const post = (fields: Record<string, string>, headers: Record<string, string> = {}) =>
+      fetch(`${base}/backup/key`, { method: 'POST', body: new URLSearchParams(fields), headers, redirect: 'manual' })
+    expect((await fetch(`${base}/backup/key`)).status).toBe(404) // no GET
+    expect((await post({ which: 'nostr', confirm: 'on' }, { origin: 'https://evil.example' })).status).toBe(403)
+    const unconfirmed = await post({ which: 'nostr' })
+    expect(unconfirmed.status).toBe(400)
+    expect(await unconfirmed.text()).not.toContain(nsec)
+
+    const shown = await post({ which: 'nostr', confirm: 'on' })
+    expect(shown.status).toBe(200)
+    expect(shown.headers.get('cache-control')).toBe('no-store')
+    expect(await shown.text()).toContain(nsec)
+
+    const btc = await post({ which: 'bitcoin', confirm: 'on' })
+    const body = await btc.text()
+    // The same derivation as scripts/show-btc-key.ts (src/recovery.ts), on the bridge's network.
+    const { bitcoinKey } = await import('../../src/recovery')
+    const key = bitcoinKey(sk, CFG.network)
+    expect(key.address).toMatch(/^bc1p/)
+    expect(body).toContain(key.wif)
+    expect(body).toContain(key.descriptor)
+    expect(body).toContain(key.address)
   })
 
   test('connection detail returns 404 for nonexistent id', async () => {
