@@ -52,6 +52,13 @@ costs LND work for free (a receive holds an invoice subscription for the whole
 window). The operator API (below) is a separate listener on the container's
 127.0.0.1, never reachable through the API port.
 
+Any origin may call it: every response carries `Access-Control-Allow-Origin: *`,
+and `OPTIONS` answers the preflight a JSON POST needs (cached 2 h). A wallet in
+a browser page, or the bridge's Android worker, is a cross-origin caller, and
+with no cookies or other ambient credentials a wildcard exposes nothing curl
+couldn't get. A reverse proxy in front must pass these headers through, not add
+its own: two `Access-Control-Allow-Origin` headers fail the check.
+
 `GET /v1/swap/info` → `{network, arkSignerPubkey}`: the Ark server this
 arkswapd swaps on, named by arkd's signer key (503 while arkd is unreachable).
 A wallet pairs on it — the bridge's `/setup` refuses an arkswapd whose key

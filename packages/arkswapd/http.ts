@@ -5,8 +5,29 @@ import type { ArkswapdConfig } from './config.ts'
 import type { Logger } from './log.ts'
 import type { PushHub } from './push.ts'
 
+// Any origin may call the public API. A wallet in a browser page or the
+// bridge's Android worker (origin https://appassets.androidplatform.net) is a
+// cross-origin caller, and nothing here rides on cookies or other ambient
+// credentials, so a wildcard gives a page nothing it couldn't get with curl.
+// Every response carries it, errors included, so the caller can read why.
+const CORS = { 'access-control-allow-origin': '*' }
+
 const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...CORS } })
+
+// A JSON POST is not a "simple" request, so the browser asks first. Chromium
+// caches the answer for at most 2 h, which spares the rate-limited init paths
+// a preflight per swap.
+const preflight = () =>
+  new Response(null, {
+    status: 204,
+    headers: {
+      ...CORS,
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': '*',
+      'access-control-max-age': '7200',
+    },
+  })
 
 /**
  * What a wallet checks before it pairs with us (the bridge's /setup): our
@@ -76,6 +97,7 @@ export const startHttp = (config: ArkswapdConfig, log: Logger, api?: Api) => {
     routes[`${PREFIX}/receive/status`] = { GET: handle(log, (r) => receive.status(query(r))) }
     routes[`${PREFIX}/receive/settle`] = { POST: handle(log, async (r) => receive.settle(await body(r))) }
   }
+  for (const methods of Object.values(routes)) methods.OPTIONS = preflight
   const push = api?.push
   const server = Bun.serve({
     hostname: config.http.host,

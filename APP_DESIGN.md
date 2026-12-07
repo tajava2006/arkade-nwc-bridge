@@ -488,13 +488,17 @@ Nostr-native — so the set of servers is small:
 | server | today | needed |
 |---|---|---|
 | any stock arkd | sends `ACAO: *` itself (`arkd internal/interface/grpc/service.go:703,710`) | nothing |
-| our `ark.` | VPS nginx hides arkd's header and pins the retired `wallet.` origin | **ops:** drop the override (back to arkd's `*`) |
-| arkswapd (`swap.`) | no CORS | **code:** `ACAO: *` in arkswapd. It's a public, credential-less API, so a wildcard has nothing ambient to expose |
+| our `ark.` | VPS nginx hid arkd's header and pinned the retired `wallet.` origin | **done 2026-12-07:** override dropped; arkd's own `*` (and its `OPTIONS` answer) pass through |
+| arkswapd (`swap.`) | no CORS | **done in code (P3):** `ACAO: *` on every response, `OPTIONS` preflight 204, max-age 2 h. It's a public, credential-less API, so a wildcard has nothing ambient to expose. Reaches `swap.` when the operator PC rebuilds arkswapd |
 | esplora (mempool.space) | `ACAO: *` | nothing |
 | an operator-pinned ASP/esplora | their policy | documented requirement; `/setup` surfaces a CORS failure as such, not as "server down" |
 
-Both ops items are production changes and are done only with the user's
-go-ahead (P3).
+Both were production changes, made with the user's go-ahead (P3). Checked
+from the emulator's worker origin, with no proxy: the spike's SDK check (S3)
+against production `ark.` (getInfo, `Wallet.create`, balance), and a regtest
+arkswapd built with the change (NWC receive and send, and the push ws, which
+had failed through the proxy). Preflights count against `swap.`'s per-IP
+`init` limit; the 2 h cache keeps that to one per path.
 
 ### 7.2 WebSockets and liveness — D-WS
 
@@ -639,10 +643,11 @@ core change.
 - The regtest check of P2 ran against `test-script/regtest-swap.sh` through
   `adb reverse` on 7070 (arkd), 3000 (esplora) and 7777 (relay).
   Loopback is a secure context, so the https worker may call them. arkd
-  and the esplora send `ACAO: *`. arkswapd has no CORS yet (P3), so it
-  went through `spikes/android-host/web/cors-proxy.ts`. Its push ws
-  fails through that proxy, and the 30 s poll covers it. Don't put the
-  proxy on 9011: that is arkswapd's admin port.
+  and the esplora send `ACAO: *`. In P2 arkswapd had no CORS yet, so it
+  went through `spikes/android-host/web/cors-proxy.ts`. Since P3 it
+  serves its own, and the emulator reaches it on 9010 directly. A proxy is
+  still the way to reach a server without CORS. Never put one on 9011:
+  that is arkswapd's admin port.
 - Distribution: signed APK sideload first, then zapstore (as cliprelay
   ships). Google Play would need a `specialUse` justification review
   (**Q-POLICY**), and is not a goal.
@@ -656,7 +661,7 @@ Each phase ends green or the epic stops there.
 | **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, base64, config/fs/signals into the Bun host (`src/index.ts` + `src/host/bun_*.ts`) | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
 | **P1** WasmDb | adapter + dual-run suite (done 2026-12-06: `src/host/wasm_db.ts`, `bun run test:wasm`, `test/unit/wasm_db.test.ts`) | full suite green on both drivers |
 | **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download (done 2026-12-06: §3 S4, §4 files, §6.2) | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
-| **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |
+| **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** (done 2026-12-07: §7.1; `swap.` serves it once arkswapd is redeployed) | WebView origin reaches both |
 | **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |
 | **P5** soak | user's phone, mainnet, small amounts, a week | no missed NWC/CLINK request attributable to the host; battery cost recorded |
 
