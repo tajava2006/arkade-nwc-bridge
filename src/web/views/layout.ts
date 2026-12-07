@@ -84,7 +84,7 @@ const STYLES = `
   #copy-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 `
 
-type Nav = 'dashboard' | 'send' | 'history' | 'swaps' | 'exit' | 'connections' | 'faq' | 'setup'
+type Nav = 'dashboard' | 'send' | 'history' | 'swaps' | 'exit' | 'connections' | 'backup' | 'faq' | 'setup'
 
 export function layout(args: {
   title: string
@@ -105,6 +105,7 @@ export function layout(args: {
           ${tab('swaps', '/swaps', 'Swaps')}
           ${tab('exit', '/exit', 'Exit')}
           ${tab('connections', '/connections', 'Connections')}
+          ${tab('backup', '/backup', 'Backup')}
           ${tab('faq', '/faq', 'FAQ')}
         </nav>`
   return html`

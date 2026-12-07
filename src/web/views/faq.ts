@@ -245,6 +245,12 @@ export function faqView(): RawHtml {
         re-mirrors them from the server on any fresh start, out of that one secret.
       </p>
       <p>
+        The <a href="/backup">Backup tab</a> downloads the whole database instead —
+        the key with everything else (connections, swap state, history, the exit
+        vault). That's the copy to move a wallet with, and on the phone app it's the
+        way the key leaves at all. Anyone holding the file holds the wallet.
+      </p>
+      <p>
         <code>bun run show-btc-key</code> prints the <em>same</em> key as WIF +
         descriptor. It isn't a second thing to back up — it's the same secret in
         different clothing, there for one specific job: importing into any onchain

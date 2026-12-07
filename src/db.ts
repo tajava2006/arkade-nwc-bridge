@@ -29,7 +29,27 @@ export interface Db {
   exec(sql: string): void
   /** Returns a callable; a nested call runs as a SAVEPOINT. */
   transaction<A extends unknown[], T>(fn: (...args: A) => T): (...args: A) => T
+  /** The whole database as one image, consistent at the moment of the call (/backup). */
+  serialize(): Uint8Array
   close(): void
+}
+
+/**
+ * A copy of a database image, marked rollback-journal. The desktop runs in
+ * WAL mode and its header says so (bytes 18-19 = 2); an image with that
+ * header has no -wal file beside it and will not open ("unable to open
+ * database file"). The image itself is complete — sqlite3_serialize reads
+ * through the WAL — so this sets the two bytes `PRAGMA journal_mode=DELETE`
+ * would. Every image that leaves a host (/backup) or enters a wasm VFS goes
+ * through here.
+ */
+export function asRollbackJournal(bytes: Uint8Array): Uint8Array {
+  const copy = new Uint8Array(bytes)
+  if (copy.length >= 20 && copy[18] === 2 && copy[19] === 2) {
+    copy[18] = 1
+    copy[19] = 1
+  }
+  return copy
 }
 
 // Each migration is applied in order, exactly once. Append-only — never edit a

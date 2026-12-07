@@ -16,7 +16,7 @@
 // below 21e14); the first value that would is better as an error than as a
 // silently wrong amount.
 import type { Database as OoDatabase, PreparedStatement, Sqlite3Static } from '@sqlite.org/sqlite-wasm'
-import type { Db, DbStatement, RunResult, SqlValue } from '../db'
+import { asRollbackJournal, type Db, type DbStatement, type RunResult, type SqlValue } from '../db'
 
 const SQLITE_ROW = 100
 const SQLITE_DONE = 101
@@ -281,23 +281,6 @@ class WasmStatement implements DbStatement<unknown, SqlValue[]> {
     }
     return out
   }
-}
-
-/**
- * A copy of a database image, marked rollback-journal. The desktop runs in
- * WAL mode and its header says so (bytes 18-19 = 2); an image with that
- * header has no -wal file beside it and will not open ("unable to open
- * database file"). The image itself is complete — sqlite3_serialize reads
- * through the WAL — so this sets the two bytes `PRAGMA journal_mode=DELETE`
- * would. Any import into a wasm VFS goes through here.
- */
-export function asRollbackJournal(bytes: Uint8Array): Uint8Array {
-  const copy = new Uint8Array(bytes)
-  if (copy.length >= 20 && copy[18] === 2 && copy[19] === 2) {
-    copy[18] = 1
-    copy[19] = 1
-  }
-  return copy
 }
 
 function toSafeNumber(v: bigint | number, column: string): number {

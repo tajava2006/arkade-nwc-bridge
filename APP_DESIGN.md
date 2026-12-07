@@ -92,6 +92,40 @@ numbers: `spikes/android-host/README.md`.
   START_STICKY had it back in 2 s with the DB intact. Battery while out,
   mostly on cellular: 6 mAh in 6.3 h, with the radio woken 76 times.
 
+- **S4, transport** (emulator, WebView 133, 2026-12-06; the P2 host is
+  built on what it showed, §6.2).
+  - A port Kotlin created moves into the worker with a plain transfer, so
+    the page relays nothing. The relay fallback stays in for WebViews that
+    refuse.
+  - `Host` and `Origin` reach the core as the browser sent them, which the
+    CSRF and DNS-rebinding guards need. A `Request` built in script drops
+    both (forbidden headers), so the ingress puts the received headers back.
+  - A 1 MB POST took 35 ms, byte for byte; form bodies, HEAD and a 303 with
+    a relative `Location` behaved.
+  - Ten concurrent requests: the pipe started all ten within 2 ms. The
+    browser itself opens at most six connections per host, and an open SSE
+    holds one, so ten fetches from one page ran in two waves. A
+    server-rendered page never comes near that.
+  - No cookie or a wrong one: 403 before anything reaches the worker.
+  - One SSE connection stayed up for 23.6 h, with the UI in the
+    foreground and the screen kept on: opened once, 0 errors, 8,249
+    events. That is 4.6 h of the emulator actually running, including an
+    unbroken stretch of 2 h 18 min. While the emulator ran, every 5 min
+    brought exactly 150 events (one per 2 s). Every gap matches the Mac's
+    idle sleep pausing the whole emulator, and the engine's own log has
+    the same holes. After each one the stream carried on without
+    reconnecting. An earlier run had sent the UI to the background, and
+    there the page itself was throttled (a 61 s gap), then frozen; the
+    stream stayed open in the worker the whole time.
+  - A cold open while the core booted showed the host's "Starting the
+    wallet engine…" page, refreshing each second, then the core's page.
+  - **One renderer process serves every WebView in the app**, the UI's
+    included. Killing it took down both views. Both came back: the service
+    rebuilt its view in 2 s, and the UI made a new one and reloaded. A
+    request made meanwhile waited for the pipe and was served. An
+    unhandled `onRenderProcessGone` in the UI view would have killed the
+    app process, engine and all (§8.1).
+
 **Not proven yet:**
 
 - Other OEMs' killers (**Q-OEM**). Samsung passed 2 days.
@@ -115,6 +149,19 @@ Desktop / server (unchanged runtime)         Android (one app process + one rend
                                             │           core = createBridge(p)   (same code)    │
                                             └──────────────────────────────────────────────────┘
 ```
+
+The Android host's files (P2):
+
+- `src/host/worker.ts`: the worker entry. It opens WasmDb on the SAH pool,
+  builds the `Platform` and serves the port. Until `createBridge` resolves
+  it answers with a "Starting…" page.
+- `src/host/port_ingress.ts`: the port ↔ `Request`/`Response` framing
+  (§6.2), unit-tested against a `MessageChannel` that plays Kotlin.
+- `src/host/worker_page.ts`: the service page's script. It starts the
+  worker, hands it the init with the port, and forwards log lines.
+- `android/`: the Gradle project — `HostService`, `LoopbackServer`,
+  `MainActivity`, `BootReceiver`, `HostLog`. `android/build.sh` bundles
+  the two scripts and `sqlite3.wasm` into the assets and builds the APK.
 
 ### 4.1 The core's contract
 
@@ -260,7 +307,9 @@ each turns `test/unit/wasm_db.test.ts` red.
 - **Location:** the WebView profile inside the app's private storage
   (`app_webview/`). It is cleared by "Clear storage" or uninstall, not by
   "Clear cache". The manifest keeps `allowBackup="false"` so no cloud backup
-  copies the nsec.
+  copies the nsec. Since Android 12 that flag no longer stops a
+  device-to-device transfer, so `dataExtractionRules` excludes every domain
+  from both. Moving the wallet is the export (§5.4).
 
 ### 5.3 Durability questions
 
@@ -283,15 +332,27 @@ each turns `test/unit/wasm_db.test.ts` red.
 On desktop the database is a file the operator can copy; on Android it is
 not reachable. The following are core routes, so both hosts get them:
 
-- **Export:** serialize the DB (`WasmDb.serialize()` = `sqlite3_js_db_export`;
-  Bun: `Database.serialize()`) as a download. The Android host turns the
-  download into a share-sheet or SAF save.
+- **Export (done in P2):** the Backup tab. `GET /backup` explains;
+  `POST /backup/download` sends `Db.serialize()` (`sqlite3_js_db_export` /
+  `Database.serialize()`) as an attachment. It is a POST behind the CSRF
+  guard, because a GET link could be fired by any page the operator opens,
+  dropping the key into their downloads folder. On Android, LoopbackServer
+  takes any `Content-Disposition: attachment` response for itself: it
+  keeps the body in a file, answers the WebView 204, and the Activity
+  offers a SAF save (`ACTION_CREATE_DOCUMENT`), then deletes its copy. Kotlin
+  still knows no route, only the header. A WebView can't save a download
+  itself: it hands the app a URL to fetch again, which a POST can't be.
+  This reverses one earlier stance. The nsec used to never reach the
+  browser again after `/setup`; now it can leave inside this file, and
+  the setup page, the FAQ and the README say so.
 - **The WAL header (found in P1):** a desktop image is marked WAL in its
   header (bytes 18–19 = 2). Imported as is, it has no `-wal` file beside it
   and fails with "unable to open database file". The image itself is
-  complete (`sqlite3_serialize` reads through the WAL), so every import into
-  a wasm VFS goes through `asRollbackJournal()`, which sets the two bytes as
-  `PRAGMA journal_mode=DELETE` would. `test/unit/wasm_db.test.ts` carries a
+  complete (`sqlite3_serialize` reads through the WAL), so every image that
+  leaves a host (the export) or enters a wasm VFS goes through
+  `asRollbackJournal()` (`src/db.ts`), which sets the two bytes as
+  `PRAGMA journal_mode=DELETE` would. An exported file opens as it is
+  in the sqlite3 CLI, in an in-memory deserialize, and on either host. `test/unit/wasm_db.test.ts` carries a
   WAL desktop database into the wasm host and back.
 - **Import at `/setup`:** restore a DB taken from another host. Since it is
   a key migration, it is subject to §8.4.
@@ -352,11 +413,45 @@ day.
   content-length bodies, chunked responses, keep-alive.
 - Each request travels to the worker as head (method, URL, headers) plus a
   body `ArrayBuffer`. It goes over a `WebMessagePort`: Kotlin creates the
-  channel and posts one end to the page, and the page transfers it to the
+  channel on every page load and posts one end to the page with the init
+  (`{t:'init', httpPort, overrides}`); the page transfers it to the
   worker.
 - The worker builds a `Request`, calls `core.fetch`, and streams the
   response head and body chunks back. The `/events` SSE is just a long body.
 - The core is unaware of any of this; Kotlin knows nothing about routes.
+
+The frames (`src/host/port_ingress.ts`): control frames are JSON strings,
+and body bytes are `ArrayBuffer`s with a 4-byte request id in front,
+because a native port carries exactly those two kinds.
+
+- Into the worker: `req`, the body if there is one, and `abort`.
+- Out of the worker: `ready` once, then `head`, the chunks, and `end` or
+  `error` per request.
+- The host's own control rides the same pipe. `stop` comes from
+  `onDestroy`: the core gets 3 s, Kotlin waits 4 s for `stopped`, and a
+  miss is just a kill. Kotlin must wait off the main thread. A wait on it
+  held the `stop` itself back, so every stop timed out. Waiting on a
+  background thread, the core stopped in 15 ms. The teardown then runs
+  on what that service instance owned. A restart in the meantime is a
+  new instance: its worker retries the OPFS pool for up to 15 s while
+  the old one lets go. On an immediate restart, the pool was already free
+  when the new worker asked.
+
+Two details came out of building it:
+
+- **A quiet stream hides a page that left.** The core never pings
+  `/events`, and a closed socket only shows when a write fails. So while
+  a response is pending, LoopbackServer reads the socket every 5 s. A
+  browser sends nothing on a connection while its response is still
+  coming, so a read can only return EOF, meaning the page left. Kotlin
+  then sends `abort`, and the core's stream is cancelled through
+  `req.signal`.
+- **Downloads** are captured by header (§5.4).
+
+The UI's first request can arrive before the worker is ready. LoopbackServer
+holds it up to 20 s waiting for `ready`, and then the worker host answers
+until the core is up. If the WebView is older than Chrome 102, there is no
+OPFS sync handle; the host starts no worker and answers 503 with the reason.
 
 Authentication is required because any app on the device can connect to a
 loopback port:
@@ -379,15 +474,8 @@ Rejected alternatives:
 - Letting the UI navigate the core's own page: a dedicated worker dies with
   its document.
 
-**Spike S4, before building on this:**
-
-- Is a native-created port transferable to a worker? Fallback: the page
-  relays messages — one hop, same code.
-- SSE through the pipe for an hour.
-- A 1 MB POST.
-- Ten concurrent requests.
-- A cold Activity open while the core is still booting (`/setup` and
-  degraded pages must render).
+Spike S4 checked the transport before anything was built on it; its
+results are in §3.
 
 ## 7. Network inside the worker
 
@@ -474,7 +562,9 @@ stays core and unchanged.
   network; it's insurance against OEM killers).
 - The WebView is created from the application context with
   `setRendererPriorityPolicy(IMPORTANT, false)`.
-- `onRenderProcessGone` → `true` and recreate.
+- `onRenderProcessGone` → `true` and recreate, **in every WebView of the
+  app**. The UI's view shares the service view's renderer (§3, S4), and
+  an unhandled renderer death in any view kills the app process.
 - An ongoing low-importance notification, required for an FGS. It shows
   liveness only, never amounts.
 
@@ -533,11 +623,26 @@ core change.
 - One repo, one `node_modules`. The single-instance `overrides` for the
   SDK's crypto pins apply to the worker bundle too, because it is built from
   the same tree.
-- `bun build src/host/worker.ts --target browser` produces the bundle, plus
-  `sqlite3.wasm`, into the app's assets. The builtin tripwire (§4.2) runs
-  in the unit suite, before this step.
-- `android/` holds the Gradle project; the Kotlin is ~4 files
-  (`HostService`, `LoopbackServer`, `MainActivity`, `BootReceiver`).
+- `android/build.sh [install]` bundles `src/host/worker.ts` and
+  `worker_page.ts` (`--target browser`) plus `sqlite3.wasm` into the app's
+  assets, then runs Gradle. The builtin tripwire (§4.2) bundles the same
+  two entries in the unit suite.
+- `android/` holds the Gradle project; the Kotlin is 5 files
+  (`HostService`, `LoopbackServer`, `MainActivity`, `BootReceiver`,
+  `HostLog`).
+- Development: a debug build reads `files/config.json` if one was put
+  there (`adb shell run-as com.hoppe.bridge sh -c 'cat > files/config.json'`),
+  the counterpart of the desktop's `data/config.json`. Its WebViews are
+  open to Chrome DevTools (`adb forward … localabstract:webview_devtools_remote_<pid>`).
+  A release build has neither. The log is `files/bridge.log`, rotated at
+  4 MB.
+- The regtest check of P2 ran against `test-script/regtest-swap.sh` through
+  `adb reverse` on 7070 (arkd), 3000 (esplora) and 7777 (relay).
+  Loopback is a secure context, so the https worker may call them. arkd
+  and the esplora send `ACAO: *`. arkswapd has no CORS yet (P3), so it
+  went through `spikes/android-host/web/cors-proxy.ts`. Its push ws
+  fails through that proxy, and the 30 s poll covers it. Don't put the
+  proxy on 9011: that is arkswapd's admin port.
 - Distribution: signed APK sideload first, then zapstore (as cliprelay
   ships). Google Play would need a `specialUse` justification review
   (**Q-POLICY**), and is not a goal.
@@ -550,10 +655,42 @@ Each phase ends green or the epic stops there.
 |---|---|---|
 | **P0** split, no behavior change | `Db` type, `Platform`, `createBridge`, router + table test, noble hashes, base64, config/fs/signals into the Bun host (`src/index.ts` + `src/host/bun_*.ts`) | typecheck; unit + integration green; regtest drills green; operator bridge redeployed and indistinguishable |
 | **P1** WasmDb | adapter + dual-run suite (done 2026-12-06: `src/host/wasm_db.ts`, `bun run test:wasm`, `test/unit/wasm_db.test.ts`) | full suite green on both drivers |
-| **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
+| **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download (done 2026-12-06: §3 S4, §4 files, §6.2) | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
 | **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** | WebView origin reaches both |
 | **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |
 | **P5** soak | user's phone, mainnet, small amounts, a week | no missed NWC/CLINK request attributable to the host; battery cost recorded |
+
+**P2 exit, 2026-12-06** (emulator API 36, WebView 133, a fresh regtest
+harness; the UI driven through its own WebView over DevTools):
+
+- `/setup` ("Generate new nsec") passed the server-pair check and brought
+  the wallet up in the worker; the core boots in 10.4–10.6 s, 10 s of it
+  the outbox lookup a regtest relay can't answer.
+- The dashboard rendered. The balance tile updated over SSE without a
+  reload.
+- NWC from the Mac over the harness relay:
+  - `get_info` 545 ms, `get_balance` 610 ms;
+  - `make_invoice` 7,000 sats, paid by `lnd-peer`, then `lookup_invoice`
+    showed it settled;
+  - `pay_invoice` of 5,000 sats (fee 25 sats) and of 21 sats, about 1 s
+    each, with preimages matching the hashes.
+- `/exit` rendered 4/4 exit-ready, with costs.
+- The backup download went through the SAF picker. The file opened in
+  the sqlite3 CLI with the account, the connection and three NWC rows,
+  and the temp copy was gone.
+- A force-stop and reopen came back in ready mode from OPFS. A SIGKILL of
+  the app process got a START_STICKY restart in 3 s with no UI, and NWC
+  answered.
+- The suite: 810 on bun, 809 on wasm. The desktop drill
+  (`bridge_nwc`): 8/8.
+
+Seen on the way, not host bugs:
+
+- A `get_balance` that lands while a settle is running reads 0, because
+  the SDK masks the inputs. Regtest's 2 h batches make auto-refresh
+  consolidate on every boot, so it showed there. On mainnet it is rare.
+- The balance tile doesn't move on an incoming Ark payment until
+  something refreshes the cache. The desktop behaves the same.
 
 ## 12. Risks and open questions
 
@@ -564,6 +701,12 @@ Each phase ends green or the epic stops there.
   OEM that ignores the platform contract.
 - **D-WS** — half-open sockets on mobile. Decided (a), with no host
   WebSocket (§7.2).
+- **One renderer for the UI and the engine** (§3, S4). A UI page that
+  crashes or hangs the renderer restarts the core with it. That is the
+  same path as any kill, so the money paths are covered (§8.2). The UI's
+  JS shares a main thread with the service's hidden page only. The core
+  runs on its own worker thread, and the port goes straight to it, so the
+  UI's traffic never waits on the page.
 - **Q-POWER / Q-STORE** — §5.3.
 - **Q-BATTERY** — always-on sockets (2–4 relays, arkd SSE, arkswapd ws). Amber
   carries a similar load. The spike's load (2 relays, 330 requests, a DB

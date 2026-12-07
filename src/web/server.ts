@@ -1,4 +1,4 @@
-import type { Db } from '../db'
+import { asRollbackJournal, type Db } from '../db'
 import type { Wallet, WalletBalance, RestArkProvider } from '@arkade-os/sdk'
 import { decodeInvoice } from '../lib/bolt11'
 
@@ -80,6 +80,7 @@ import { connectionDetailView } from './views/connection_detail'
 import { setupGeneratedView, setupView, type ServerChoice } from './views/setup'
 import { degradedView } from './views/degraded'
 import { swapsView } from './views/swaps'
+import { backupView } from './views/backup'
 import { faqView } from './views/faq'
 import { SqliteAtomicSwapRepository } from '../atomic'
 import { refundAtomicSend } from '../atomic/send'
@@ -1092,6 +1093,37 @@ export function createWebApp(deps: WebServerDeps): WebApp {
           const before = parseHistoryCursor(new URL(req.url).searchParams.get('before'))
           const page = listHistoryPage(db, { before: before ?? undefined, limit: 50 })
           return htmlResponse(historyView({ page, isFirstPage: before === null }))
+        },
+      },
+      '/backup': {
+        // Degraded mode needs it most: the ASP is gone and the vault is the money.
+        GET: (req) => {
+          const g = readGuard(req)
+          if (g) return g
+          if (state.current.mode === 'setup') return redirectToSetup()
+          return htmlResponse(backupView())
+        },
+      },
+      '/backup/download': {
+        // POST behind the CSRF guard, not a GET link: the file carries the nsec,
+        // and a GET could be fired by any page the operator opens — straight
+        // into their downloads folder.
+        POST: (req) => {
+          const g = csrfGuard(req)
+          if (g) return g
+          const account = loadAccount(db)
+          if (!account) return redirectToSetup()
+          const npub = nip19.npubEncode(getPublicKey(account.privateKey))
+          const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+          // Marked rollback-journal so the file opens anywhere as it is — the
+          // desktop's WAL header would make a lone copy unopenable.
+          return new Response(asRollbackJournal(db.serialize()), {
+            headers: {
+              'content-type': 'application/vnd.sqlite3',
+              'content-disposition': `attachment; filename="bridge-${npub.slice(0, 12)}-${stamp}.sqlite"`,
+              'cache-control': 'no-store',
+            },
+          })
         },
       },
       '/faq': {
