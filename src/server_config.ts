@@ -102,7 +102,13 @@ export function resolveServerSet(db: Db, override: ServerOverrides): ServerSet {
   return effectiveServerSet(row, override)
 }
 
-export type ValidateResult = { ok: true } | { ok: false; reason: string }
+/**
+ * `unreachable`: the server didn't answer at all, as opposed to answering
+ * wrong. /setup refuses both; an import proceeds past the first, because a
+ * restore must work while the server is down (that is when the exit tab is
+ * needed).
+ */
+export type ValidateResult = { ok: true } | { ok: false; reason: string; unreachable?: true }
 
 async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -141,7 +147,7 @@ export async function validateServerSet(set: ServerSet, network: Network): Promi
     arkNetwork = info.network
     arkSignerPubkey = info.signerPubkey
   } catch (err) {
-    return { ok: false, reason: `Ark server unreachable at ${set.arkServerUrl}: ${errMsg(err)}` }
+    return { ok: false, reason: `Ark server unreachable at ${set.arkServerUrl}: ${errMsg(err)}`, unreachable: true }
   }
   if (arkNetwork !== network) {
     return {
@@ -185,7 +191,7 @@ export async function checkSwapPairing(
     }
     body = (await res.json()) as typeof body
   } catch (err) {
-    return { ok: false, reason: `Lightning swap server unreachable at ${arkswapdUrl}: ${errMsg(err)}` }
+    return { ok: false, reason: `Lightning swap server unreachable at ${arkswapdUrl}: ${errMsg(err)}`, unreachable: true }
   }
   if (body.network !== network) {
     return {

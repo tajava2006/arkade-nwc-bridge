@@ -20,6 +20,13 @@ src/
                                host's (host/bun_config.ts)
   account.ts                 — accounts table CRUD (loadAccount /
                                createAccount / parseNsecInput / generate)
+  import.ts                  — the /setup restore: check a backup image
+                               (integrity, migrations, an account) and
+                               copy every table into the live db in one
+                               transaction (APP_DESIGN.md §5.4)
+  recovery.ts                — the key as nsec/npub and as address + WIF +
+                               tr() descriptor, with the notes; shared by
+                               scripts/show-*.ts and /backup/key
   server_config.ts           — bridge_server single-row CRUD +
                                resolveServerSet (config.json > row >
                                defaults) + validateServerSet. The fresh-
@@ -107,7 +114,9 @@ src/
                                bun_db.ts (bun:sqlite file + WAL), bun_web.ts
                                (Bun.serve over the core's fetch). Android:
                                worker.ts (the worker entry: WasmDb on OPFS,
-                               Platform, "Starting…" until the core is up),
+                               Platform, "Starting…" until the core is up,
+                               reports the account to the service's
+                               files/account.json — Platform.knownAccount),
                                port_ingress.ts (message port ↔ Request/
                                Response framing, APP_DESIGN.md §6.2),
                                worker_page.ts (the service page: starts the
@@ -177,6 +186,10 @@ src/
                                ('never' reads the spent_msat counter,
                                periodic sums transactions in-window)
     cache.ts                 — AsyncCache: SWR with dedupe + debounce + listeners
+    sse_watchdog.ts          — wraps the SDK's SSE reader: no event (arkd
+                               heartbeats every 60 s) for 3 min → close it
+                               with the dropped-connection error, so the
+                               SDK reconnects (APP_DESIGN.md §7.2)
     errors.ts                — NwcError + NIP-47 error code union
     html.ts                  — auto-escaping tagged-template HTML + raw()
     methods.ts               — SUPPORTED_METHODS (info event + dispatch)
@@ -200,9 +213,12 @@ src/
                                degraded.ts, exit.ts + exit_detail.ts,
                                backup.ts (the Backup tab: POST
                                /backup/download = the whole DB, rollback-
-                               journal image, CSRF-guarded — the one way the
-                               nsec leaves after /setup); layout.ts injects
-                               the SSE client JS
+                               journal image, CSRF-guarded; POST /backup/key
+                               = the key on screen behind a ticked confirm,
+                               no-store), setup.ts (also the restore form →
+                               POST /setup/import, and the restore-only page
+                               when the host knew an account the storage
+                               lost); layout.ts injects the SSE client JS
 packages/                    — bun workspace packages (root package.json `workspaces`)
   arkswap-core/              — the swap PROTOCOL, shared by both ends: 4-leaf
                                shared vtxo + VHTLC scripts, tx builders/presigns,
@@ -232,8 +248,8 @@ android/                     — the Android host (APP_DESIGN.md): Gradle
 scripts/
   show-nsec.ts               — recovery: print npub/nsec from sqlite
   show-btc-key.ts            — recovery: same key as WIF + tr() descriptor
-                               (checksummed via lib/descriptor.ts) for import
-                               into any descriptor wallet
+                               for import into any descriptor wallet (both
+                               through src/recovery.ts, like /backup/key)
 data/                        — sqlite file (gitignored)
 ```
 

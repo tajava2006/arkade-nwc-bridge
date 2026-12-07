@@ -67,9 +67,11 @@ export function failOutgoing(db: Db, match: OutgoingMatch, error: string): boole
  * "unresolved" — settles or fails from the atomic swap row, matched by payment
  * hash.
  *
- * R2: the settle books the reserved principal (amount_msat) into the 'never'
- * budget counter in the same transaction as the flip, changes-gated so a
- * re-entrant pass never double-counts.
+ * The settle books what the live one (settleOutgoing) books: the swap row's
+ * a + fee left the wallet, the gap over the invoice is fees_paid, and the
+ * whole of it goes into the 'never' budget counter in the same transaction as
+ * the flip (R2), changes-gated so a re-entrant pass never double-counts. A
+ * swap row from before db.ts v8 has no fee and books the invoice alone.
  */
 export function reconcileAtomicSendRows(db: Db): void {
   const now = Math.floor(Date.now() / 1000)
@@ -83,19 +85,20 @@ export function reconcileAtomicSendRows(db: Db): void {
     const atomic = repo.getByPaymentHash(row.payment_hash)
     if (!atomic || atomic.direction !== SwapDirection.Send) continue
     if (atomic.state === 'claimed') {
+      const paidMsat = Math.max((atomic.amount + (atomic.fee ?? 0)) * 1000, row.amount_msat)
       db.transaction(() => {
         const res = db
           .query(
             `UPDATE transactions SET state = 'settled', preimage = COALESCE(preimage, ?), settled_at = ?,
-                    fees_paid_msat = COALESCE(fees_paid_msat, 0)
+                    fees_paid_msat = ?, swap_id = COALESCE(swap_id, ?)
              WHERE id = ? AND state = 'pending'`,
           )
-          .run(atomic.preimage ?? null, now, row.id)
+          .run(atomic.preimage ?? null, now, paidMsat - row.amount_msat, atomic.id, row.id)
         if (res.changes > 0) {
           db.query(
             `UPDATE connections SET spent_msat = spent_msat + ?
              WHERE id = (SELECT connection_id FROM transactions WHERE id = ?)`,
-          ).run(row.amount_msat, row.id)
+          ).run(paidMsat, row.id)
         }
       })()
     } else if (atomic.state === 'refunded' || atomic.state === 'failed' || atomic.state === 'cancelled') {

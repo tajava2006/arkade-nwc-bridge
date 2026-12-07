@@ -14,9 +14,15 @@ export function setupView(args?: {
   customSwap?: string
   // data/config.json pins the Ark server (and with it Lightning) → it overrides the chosen row at runtime.
   configPinned?: boolean
+  // The host can open a backup image → offer the restore form.
+  canImport?: boolean
+  importError?: string
+  // The host knew this storage held this npub, and the database has none.
+  lostAccount?: string
 }): RawHtml {
   const choice = args?.choice ?? 'hoppe'
   const checked = (c: ServerChoice): RawHtml | null => (choice === c ? raw('checked') : null)
+  if (args?.lostAccount) return storageLostView(args.lostAccount, args.importError)
   return layout({
     title: 'Welcome',
     current: 'setup',
@@ -70,7 +76,7 @@ export function setupView(args?: {
         </div>
 
         <h2>Identity</h2>
-        <p class="muted">Paste an existing nsec (from your Arkade Wallet backup — delegation must be disabled, see README — or any nostr key you control) and use it, or leave it blank and generate a fresh one. A generated key is shown once on the next screen so you can back it up — after that the web UI never renders it again (recover it with <code>bun run show-nsec</code>).</p>
+        <p class="muted">Paste an existing nsec (from your Arkade Wallet backup — delegation must be disabled, see README — or any nostr key you control) and use it, or leave it blank and generate a fresh one. A generated key is shown on the next screen so you can back it up. After that it appears only when you ask on the Backup tab, behind a confirmation (on a desktop, <code>bun run show-nsec</code> prints it too).</p>
         <label>
           nsec1… (or 64-char hex)
           <input
@@ -87,6 +93,53 @@ export function setupView(args?: {
           <button type="submit" name="mode" value="generate">Generate new nsec</button>
         </div>
       </form>
+
+      ${args?.canImport
+        ? html`
+            <h2 id="import">Or restore a backup</h2>
+            <p class="muted">A file from the <strong>Backup</strong> tab — of this app or of a desktop bridge — brings the whole wallet back: the key, the server it runs on, the connections, swaps in progress, history and the exit vault. The server choice above doesn't apply; the backup's own goes with it.</p>
+            ${args.importError ? html`<p style="color:#c00"><strong>${args.importError}</strong></p>` : null}
+            ${restoreForm()}
+          `
+        : null}
+    `,
+  })
+}
+
+function restoreForm(): RawHtml {
+  return html`
+    <form action="/setup/import" method="post" enctype="multipart/form-data" class="setup-form">
+      <label>
+        Backup file
+        <input type="file" name="backup" />
+      </label>
+      <label style="font-weight:normal">
+        <input type="checkbox" name="one_instance" />
+        The bridge this backup came from is stopped and won't run again.
+      </label>
+      <p class="muted">Two bridges on one key both answer NWC requests and both refresh the same coins, racing each other. Moving a wallet is: back up, restore here, then stop the old one for good.</p>
+      <div class="setup-actions">
+        <button type="submit">Restore</button>
+      </div>
+    </form>
+  `
+}
+
+// The host recorded an account here and the database came up empty: the
+// storage went away underneath (APP_DESIGN.md §5.3). Not a new install, so no
+// new wallet is offered — only the restore.
+function storageLostView(npub: string, importError: string | undefined): RawHtml {
+  return layout({
+    title: 'Storage lost',
+    current: 'setup',
+    body: html`
+      <h2>The wallet's storage is gone</h2>
+      <p>This app held the wallet <code style="word-break:break-all">${npub}</code>, but its database is now empty. Android can remove an app's web storage when the phone runs low on space.</p>
+      <p><strong>The funds are not gone.</strong> They belong to the key, not to this phone. Restore the latest file from the Backup tab, or run the key in any other bridge.</p>
+      <p class="muted">A backup holds what existed when it was taken. Swaps still in progress after that can't be finished from it, and connections made since then need pairing again.</p>
+      ${importError ? html`<p style="color:#c00"><strong>${importError}</strong></p>` : null}
+      ${restoreForm()}
+      <p class="muted">To start over with a new wallet instead, clear this app's storage in Android's settings. The app then forgets this wallet; only a backup or the key brings it back.</p>
     `,
   })
 }
@@ -100,7 +153,7 @@ export function setupGeneratedView(args: { nsec: string }): RawHtml {
 
       <h2>Your nsec</h2>
       <pre>${args.nsec}</pre>
-      <p class="bad">This is the only time a page shows the nsec — a browser is the least trusted surface on this machine, so it is deliberately not shown here again. It lives (hex-encoded) in the bridge's database: the Backup tab downloads a copy of the whole database, and on a desktop <code>bun run show-nsec</code> in the bridge directory prints the key in nsec form.</p>
+      <p class="bad">Write it down now. No page shows it again on its own: the Backup tab shows it only when you ask and confirm, and downloads a copy of the whole database with the key inside. On a desktop, <code>bun run show-nsec</code> in the bridge directory prints it too.</p>
       <p class="muted">This key is also a full nostr identity. A good backup home is a nostr signer on your phone — <a href="https://github.com/greenart7c3/Amber">Amber</a> (Android) or Clave (iOS) — which stores it encrypted and lets you use the same identity across nostr apps later.</p>
 
       <p><a href="/">Continue to dashboard →</a></p>

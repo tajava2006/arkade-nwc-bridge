@@ -313,19 +313,59 @@ each turns `test/unit/wasm_db.test.ts` red.
 
 ### 5.3 Durability questions
 
-- **Q-POWER.** A kill keeps the kernel page cache; a dead battery doesn't.
-  SQLite's guarantee rests on `xSync` → `FileSystemSyncAccessHandle.flush()`
-  → `fsync`. Plan: read Chromium's flush path and confirm it calls fsync,
-  then run one cold-cut test on the emulator. The emulator's disk cache
-  policy limits how much that test proves, so the source check is the
-  stronger evidence.
-- **Q-STORE.** Can Chromium's quota manager evict a WebView origin's OPFS
-  under disk pressure? Plan: call `navigator.storage.persist()` at boot and
-  log the result, then check the WebView quota policy in source. Mitigation
-  regardless of the answer: §5.4 export, plus a startup check that the
-  account row exists whenever the host's own marker file says setup was
-  completed. If storage vanished, the app says so loudly instead of
-  re-offering `/setup` as a fresh install.
+- **Q-POWER — answered (P4, 2026-12-07): a committed transaction survives
+  a power cut.** A kill keeps the kernel page cache; a dead battery doesn't,
+  so the question was whether a commit reaches the disk.
+  - The SAH pool syncs on every write path SQLite relies on. `xSync` calls
+    `sah.flush()`. A DELETE-journal commit is the journal's deletion:
+    `xDelete` rewrites that slot's header (`setAssociatedPath(sah, "")`)
+    and flushes it. Pool files are pre-allocated, so no directory sync is
+    needed.
+  - Chromium: `FileSystemSyncAccessHandle::flush` →
+    `FileSystemAccessRegularFileDelegate::Flush` → `base::File::Flush`,
+    which is `fdatasync(fd)` on Android (`base/files/file_posix.cc`). The
+    renderer's seccomp policy allows it: Android's baseline
+    (`baseline_policy_android.cc`) lists `fdatasync` and `fsync`, which the
+    generic file-access set does not.
+  - Emulator cold cut, 4 rounds. The spike wrote back-to-back transactions
+    (`synchronous=FULL`) and reported each commit to a witness on the Mac;
+    then `echo b > /proc/sysrq-trigger` reset the device with no sync.
+    Last acknowledged commit → rows after reboot: 18,171 → 18,171;
+    77,071 → 77,071; 98,691 → 98,692 (the last ack was lost in flight);
+    119,936 → 119,936. `integrity_check` ok every time. The spike's own
+    unsynced log lost its tail and gained NUL blocks each round, so the
+    page cache really was dropped.
+- **Q-STORE — answered (P4, 2026-12-07): the storage can be evicted, rarely;
+  the app notices and says so.**
+  - WebView can't make it persistent. `AwPermissionManager` answers
+    `PERSISTENT_STORAGE` with DENIED, so `navigator.storage.persist()`
+    resolves false. The service page logs it at every start: on the
+    emulator, `persist=false … quota=5957 MB`.
+    `AwBrowserContext::GetSpecialStoragePolicy` returns null, so no origin
+    is exempt.
+  - WebView takes Chromium's default quota settings: the pool is 80% of
+    the disk; `should_remain_available` = min(2 GB, 10% of the disk);
+    `must_remain_available` = min(1 GB, 1%). A few minutes after start, and
+    periodically after that, the evictor removes least-recently-used
+    best-effort buckets when usage passes 70% of the pool (not reachable
+    with a few-MB database) or when free disk falls below
+    `should_remain_available`, subject to a shortage allowance
+    (`kDiskSpaceShortageAllowanceRatio` = 0.5). So a phone close to full
+    can lose the wallet's database.
+  - The guard: the service keeps its own record of the account,
+    `files/account.json` (an `AtomicFile`, outside the WebView's storage).
+    The worker reports the npub whenever the storage gains an account;
+    the next start hands it back to the core as `Platform.knownAccount`.
+    If it is set and the database holds no account, the core logs
+    `STORAGE LOST` and `/setup` offers only a restore: it explains that the
+    funds belong to the key, takes a Backup-tab file, and refuses a new
+    wallet (409). Starting over on purpose is Android's "Clear storage",
+    which removes the record too.
+  - Tested on the emulator: with the app stopped, its `File System`
+    directory was deleted. The app came back on the storage-lost page,
+    with no "Generate" button. A backup picked through the system file
+    picker restored the wallet: 27 rows in 18 tables, ready mode, the same
+    balance.
 
 ### 5.4 Export, import, recovery (core routes)
 
@@ -354,11 +394,31 @@ not reachable. The following are core routes, so both hosts get them:
   `PRAGMA journal_mode=DELETE` would. An exported file opens as it is
   in the sqlite3 CLI, in an in-memory deserialize, and on either host. `test/unit/wasm_db.test.ts` carries a
   WAL desktop database into the wasm host and back.
-- **Import at `/setup`:** restore a DB taken from another host. Since it is
-  a key migration, it is subject to §8.4.
-- **Recovery views:** `show-nsec` and `show-btc-key` become confirm-gated
-  pages. The scripts and the routes call one shared function; the formatting
-  logic is not copied.
+- **Import at `/setup` (done in P4):** `POST /setup/import`
+  (`src/import.ts`), setup mode only, CSRF-guarded, multipart. The host opens
+  the uploaded file in memory (`Platform.openImage`: `Database.deserialize` /
+  `WasmDb.deserialize`, after `asRollbackJournal`). The image must pass
+  `integrity_check`, take this build's migrations (a newer schema is
+  refused) and hold an account. Then every table is copied row by row into
+  the live database in one transaction, with foreign keys deferred. The
+  schema has only INTEGER and TEXT columns, so a value copy is exact; an
+  integer beyond 2^53, which bun:sqlite would round, refuses the import.
+  The backup's own server pair goes with it and is checked as `/setup`
+  checks one, with one difference: a server that doesn't answer doesn't
+  block the import. A restore is what someone does when things are
+  broken, and the wallet then boots degraded with the exit tab working. A
+  server that answers wrong (another network, a mismatched pair) refuses
+  it. The account then starts the way a restart does (`startAccount`:
+  ready or degraded, never rolled back). The form needs a ticked "the old
+  bridge is stopped for good" (§8.4). On Android, `<input type=file>`
+  opens the system picker (`MainActivity.onShowFileChooser`).
+- **Recovery views (done in P4):** the Backup tab's "Show the key".
+  `POST /backup/key` (CSRF, a ticked "no one can see this screen",
+  `no-store`) shows the nsec, or the same key as address + WIF + `tr()`
+  descriptor. `src/recovery.ts` holds the derivation and the notes, and
+  `scripts/show-nsec.ts` / `show-btc-key.ts` print the same through it.
+  `show-btc-key` now uses the configured network instead of the mainnet
+  default.
 
 **Key at rest:** same as desktop — plaintext in the app-private DB.
 Keystore wrapping is deferred. It would put asynchronous, Kotlin-side
@@ -538,9 +598,19 @@ costly, the fix is the probe interval, as one value for both hosts, not a
 platform fork. Relays that don't answer EOSE stay out of the defaults.
 (b) is not built.
 
-The SDK's SSE still gets an idle-read watchdog. That is core code: no bytes
-for N minutes → abort, and let the SDK reconnect. arkswapd's push ws needs
-nothing. It is only an accelerator, and the 30 s reconciler is the backstop.
+The SDK's SSE gets an idle-read watchdog (done in P4,
+`src/lib/sse_watchdog.ts`, installed by `createBridge`). arkd writes a
+heartbeat into each stream it holds open (batch events, transactions, the
+indexer subscription) after `HEARTBEAT_INTERVAL` of silence, 60 s by
+default. The watchdog wraps the SDK's own reader through
+`configureEventSource`: no event for 3 minutes → close the stream and raise
+the error a dropped connection raises. The SDK's existing recovery takes it
+from there: the ContractWatcher logs "subscription disconnected;
+reconnecting", re-subscribes with backoff and polls every contract, and a
+settlement fails and is retried. `test/unit/sse_watchdog.test.ts` runs the
+SDK's real reader against a server that sends one heartbeat and goes silent.
+arkswapd's push ws needs nothing. It is only an accelerator, and the 30 s
+reconciler is the backstop.
 
 ### 7.3 Network changes
 
@@ -588,6 +658,40 @@ Added test: a **kill-storm drill** on regtest — the existing atomic drills
 with `kill -9` injected at random points, and every invariant checked after
 each restart. Graceful stop (`onDestroy`) sends `shutdown` over the port;
 `core.stop()` gets a deadline, and a missed deadline is just another kill.
+
+**The drill (P4, `test/regtest/kill_storm.test.ts`).** The real bridge
+process on the regtest-swap harness alternates NWC `pay_invoice` and
+`make_invoice` (paid by `lnd-peer`), 150 sats (4-leaf) to 4,000 sats
+(VHTLC). Each round SIGKILLs it once mid-swap, and 40% of the time again
+during the restart's reconcile. After each round the drill waits until
+both ends agree and checks against lnd-peer's own record: paid ⇔ a settled
+row whose preimage hashes to it, otherwise no row or a failed one; no
+pending row. At the end the balance must equal the start plus what the
+settled rows say moved, fees included. A seed replays a run.
+
+- Kills at a random time first: swaps finish in about a second, so in the
+  first 8-round run most kills hit finished swaps, and no pay was ever
+  interrupted. Half the rounds now poll the bridge's own database and kill
+  the moment a chosen state is written (a pay's NWC row, `init`, `funded`,
+  `ln_inflight`; a receive's `funded`, `claimed`). The drill reports how
+  many rounds it caught mid-swap and fails if none.
+- A send killed at `init` (row written, funding not yet submitted) is
+  resolved by the reconciler only after `UNFUNDED_GRACE_MS` (10 min) — the
+  indexer's grace before "funding never landed". Then the row fails and
+  the invoice stays unpaid (seen: OPEN at lnd-peer). Correct, slow on
+  purpose; the drill waits 12 minutes per round.
+- **Found a bookkeeping bug (fixed).** A pay settled by the crash-window
+  reconcile (`reconcileAtomicSendRows`) booked `fees_paid` 0 and left the
+  fee out of the budget counter: the swap row didn't carry the fee, and
+  the code said so. The money was right; the rows undercounted it by
+  exactly the two interrupted pays' fees (6 + 1 sats). `db.ts` v8 adds
+  `atomic_swaps.fee`, the send writes arkswapd's fee there, and the
+  reconcile books amount + fee as the live settle does. Rows from before
+  v8 still book 0.
+- Green, 2026-12-08: seed 103570786, 10 rounds, 13 kills, 7 rounds caught
+  mid-swap (pay at `ln_inflight` ×2 and `init` ×1; receive before the
+  claim ×4). Every round matched lnd-peer, and the balance added up to
+  the msat.
 
 ### 8.3 Reboot
 
@@ -662,7 +766,7 @@ Each phase ends green or the epic stops there.
 | **P1** WasmDb | adapter + dual-run suite (done 2026-12-06: `src/host/wasm_db.ts`, `bun run test:wasm`, `test/unit/wasm_db.test.ts`) | full suite green on both drivers |
 | **P2** S4 + Android host | transport spike, then worker host, Kotlin host, token, export download (done 2026-12-06: §3 S4, §4 files, §6.2) | on the emulator against a regtest stack: `/setup`, dashboard, live SSE, NWC `get_info` / `make_invoice` / `pay_invoice`, exit page renders |
 | **P3** ops | arkswapd CORS (code), `ark.` nginx override removal (VPS) — **user approval** (done 2026-12-07: §7.1; `swap.` serves it once arkswapd is redeployed) | WebView origin reaches both |
-| **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) | drill green; decisions recorded here |
+| **P4** durability | Q-POWER, Q-STORE answers; import/recovery views; kill-storm drill; SSE idle-read watchdog (§7.2) (done 2026-12-08: §5.3, §5.4, §7.2, §8.2) | drill green; decisions recorded here |
 | **P5** soak | user's phone, mainnet, small amounts, a week | no missed NWC/CLINK request attributable to the host; battery cost recorded |
 
 **P2 exit, 2026-12-06** (emulator API 36, WebView 133, a fresh regtest
@@ -712,7 +816,9 @@ Seen on the way, not host bugs:
   JS shares a main thread with the service's hidden page only. The core
   runs on its own worker thread, and the port goes straight to it, so the
   UI's traffic never waits on the page.
-- **Q-POWER / Q-STORE** — §5.3.
+- **Q-POWER / Q-STORE** — answered in P4 (§5.3): commits survive a power
+  cut; the storage can be evicted on a nearly full phone, and the app then
+  offers only a restore.
 - **Q-BATTERY** — always-on sockets (2–4 relays, arkd SSE, arkswapd ws). Amber
   carries a similar load. The spike's load (2 relays, 330 requests, a DB
   write every 30 s) cost 20.3 mAh in 12 h, inside night-to-night noise, and

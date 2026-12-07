@@ -133,7 +133,8 @@ export interface ExitSummary {
 // fuel P2TR → an address the user PROVED they control. The proof is a
 // challenge signature — a mistyped or clipboard-swapped address can't
 // produce one — and it is REQUIRED: the escape hatch for wallets that
-// can't sign messages is `bun run show-btc-key` (import the key itself),
+// can't sign messages is the Bitcoin key (Backup tab / show-btc-key: import
+// the key itself),
 // never an unverified send.
 function finalSendSection(args: {
   dest: ExitDest | null
@@ -152,7 +153,8 @@ function finalSendSection(args: {
       <button type="submit">${dest ? 'Re-issue challenge' : 'Get signing challenge'}</button>
     </form>
     <p class="muted">
-      Alternative that needs no signature: <code>bun run show-btc-key</code> prints this
+      Alternative that needs no signature: <a href="/backup#keys">Show as a Bitcoin key</a>
+      on the Backup tab (or <code>bun run show-btc-key</code> on a desktop) gives this
       wallet's key as WIF + <code>tr()</code> descriptor — import it into any descriptor
       wallet, rescan, done. The funds never depended on this bridge.
     </p>
@@ -188,7 +190,7 @@ function finalSendSection(args: {
       <p class="muted">
         Wallet can't sign for this address type (common for taproot-only cold
         wallets)? There is deliberately no skip — use a different address the
-        wallet CAN sign for, or take the <code>show-btc-key</code> route below.
+        wallet CAN sign for, or import the key itself (the route below).
       </p>
       ${addressForm}
       <form method="post" action="/exit/dest/clear">

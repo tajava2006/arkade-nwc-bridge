@@ -319,6 +319,8 @@ export async function atomicSend(
       peerPubkey: hex.encode(peerXOnly),
       exitDelay: Number(d),
       vhtlc,
+      // So a settle from this row alone (the crash window) books a + fee too.
+      fee,
     })
 
     // The 4-leaf takes the coins whole (its split returns the change); the

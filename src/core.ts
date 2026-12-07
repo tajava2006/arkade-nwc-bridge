@@ -5,6 +5,7 @@
 import './polyfills'
 import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool'
 
+import { installSseWatchdog } from './lib/sse_watchdog'
 import { serverOverridesFrom, type Config, type ConfigOverrides, type ServerOverrides } from './config'
 import {
   ARK_SERVER_URL,
@@ -63,6 +64,19 @@ export interface Platform {
    * createBridge runs initSchema on it.
    */
   openDb(): Db
+  /**
+   * A whole-file database image opened in memory (the /setup import). The
+   * caller closes it. The image arrives already marked rollback-journal.
+   */
+  openImage(bytes: Uint8Array): Db
+  /**
+   * The npub the host recorded, outside the database, as the account this
+   * storage held (Android: files/account.json; the desktop keeps none). Set
+   * while the database has no account means the storage vanished underneath
+   * — Android may evict a WebView's storage on low disk (APP_DESIGN.md §5.3)
+   * — and setup then offers only a restore, never a fresh wallet.
+   */
+  knownAccount?: string | null
   /** The WebSocket class nostr-tools uses (desktop: PingableWebSocket). */
   WebSocket: typeof WebSocket
 }
@@ -75,6 +89,7 @@ export interface Bridge {
 }
 
 export async function createBridge(p: Platform): Promise<Bridge> {
+  installSseWatchdog()
   const cfg = p.config
   const serverOverrides = (): ServerOverrides => serverOverridesFrom(p.readOverrides())
 
@@ -755,8 +770,9 @@ export async function createBridge(p: Platform): Promise<Bridge> {
     }
   }
 
-  const account = loadAccount(db)
-  if (account) {
+  // An account that already exists: at boot, and after a /setup import. Never
+  // throws — an unreachable server degrades, and the retry loop takes over.
+  const startAccount = async (privateKey: Uint8Array): Promise<void> => {
     // Grandfather a pre-v4 DB: it has an account but no fresh-start row. Freeze
     // its current server into the row now so a later defaults.ts change can't
     // silently repoint an existing wallet. Skip when data/config.json pins the
@@ -768,13 +784,35 @@ export async function createBridge(p: Platform): Promise<Bridge> {
     }
     // Before the boot attempt, not inside it — the first degraded
     // down-edge must already have a notifier to report through.
-    ensureNotifier(account.privateKey)
-    await bootReadyOrDegrade(account.privateKey)
+    ensureNotifier(privateKey)
+    await bootReadyOrDegrade(privateKey)
+  }
+
+  const account = loadAccount(db)
+  const lostAccount = !account && p.knownAccount ? p.knownAccount : undefined
+  if (account) {
+    await startAccount(account.privateKey)
+  } else if (lostAccount) {
+    console.error(
+      `  account        STORAGE LOST — the host recorded ${lostAccount}, the database holds none; /setup offers only a restore`,
+    )
   } else {
     console.log('  account        none — open /setup to create or import one')
   }
 
-  const web = createWebApp({ cfg, db, state: appState, sseHub, outbox, bootReady, notify, serverOverrides })
+  const web = createWebApp({
+    cfg,
+    db,
+    state: appState,
+    sseHub,
+    outbox,
+    bootReady,
+    startAccount,
+    openImage: (bytes) => p.openImage(bytes),
+    lostAccount,
+    notify,
+    serverOverrides,
+  })
 
   const stop = async (): Promise<void> => {
     clearInterval(watchdog)

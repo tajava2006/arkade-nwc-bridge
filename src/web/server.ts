@@ -13,7 +13,9 @@ import {
   validateServerSet,
   type ServerSet,
   type ValidateResult,
+  getServerRow,
 } from '../server_config'
+import { copyImage, ImportError, looksLikeSqlite, prepareImage } from '../import'
 import { sendLightning, type LightningRails } from '../ln_send'
 import {
   claimWebLnSend,
@@ -80,7 +82,8 @@ import { connectionDetailView } from './views/connection_detail'
 import { setupGeneratedView, setupView, type ServerChoice } from './views/setup'
 import { degradedView } from './views/degraded'
 import { swapsView } from './views/swaps'
-import { backupView } from './views/backup'
+import { backupView, bitcoinKeyView, nostrKeyView } from './views/backup'
+import { bitcoinKey, nostrKey } from '../recovery'
 import { faqView } from './views/faq'
 import { SqliteAtomicSwapRepository } from '../atomic'
 import { refundAtomicSend } from '../atomic/send'
@@ -200,6 +203,20 @@ export interface WebServerDeps {
    */
   bootReady: (privateKey: Uint8Array) => Promise<void>
   /**
+   * Starts an account that already exists, the way a restart does: ready, or
+   * degraded while the server is unreachable; never throws. The /setup import
+   * ends here — a restored wallet is not undone because its server is down
+   * for a moment.
+   */
+  startAccount?: (privateKey: Uint8Array) => Promise<void>
+  /** Opens a backup image in memory (Platform.openImage). Absent: no import. */
+  openImage?: (bytes: Uint8Array) => Db
+  /**
+   * The account the host knew this storage held, now missing from it
+   * (Platform.knownAccount): setup offers only a restore.
+   */
+  lostAccount?: string
+  /**
    * Validate the chosen server set before the /setup POST commits it. Injected
    * so tests can stub the network probe; production defaults to
    * validateServerSet (arkd getInfo network assert + the arkswapd pairing).
@@ -219,8 +236,25 @@ export interface WebApp {
   routes: Record<string, Partial<Record<HttpMethod, unknown>>>
 }
 
+// A bridge database is a few MB; this only stops a wrong file from being read whole.
+const MAX_IMPORT_BYTES = 64e6
+
 export function createWebApp(deps: WebServerDeps): WebApp {
-  const { cfg, db, state, sseHub, outbox, bootReady, notify, validateServer = validateServerSet, serverOverrides } = deps
+  const {
+    cfg,
+    db,
+    state,
+    sseHub,
+    outbox,
+    bootReady,
+    startAccount,
+    openImage,
+    lostAccount,
+    notify,
+    validateServer = validateServerSet,
+    serverOverrides,
+  } = deps
+  const canImport = openImage !== undefined && startAccount !== undefined
 
   const redirectToSetup = (): Response => seeOther('/setup')
 
@@ -354,6 +388,8 @@ export function createWebApp(deps: WebServerDeps): WebApp {
             setupView({
               choice: 'hoppe',
               configPinned: override.arkServerUrl != null,
+              canImport,
+              lostAccount,
             }),
           )
         },
@@ -361,6 +397,9 @@ export function createWebApp(deps: WebServerDeps): WebApp {
           const csrf = csrfGuard(req)
           if (csrf) return csrf
           if (state.current.mode !== 'setup') return seeOther('/')
+          // The storage lost a wallet: a new one here would leave the old one
+          // unreachable from this app without anyone having chosen that.
+          if (lostAccount) return htmlResponse(setupView({ lostAccount, canImport }), { status: 409 })
           const form = await req.formData()
           const mode = form.get('mode')
           const pastedNsec =
@@ -380,7 +419,7 @@ export function createWebApp(deps: WebServerDeps): WebApp {
             choice === 'custom'
               ? { arkServerUrl: customArk, arkswapdUrl: customSwap }
               : { arkServerUrl: ARK_SERVER_URL, arkswapdUrl: ARKSWAPD_URL }
-          const serverArgs = { choice, customArk, customSwap, configPinned }
+          const serverArgs = { choice, customArk, customSwap, configPinned, canImport }
 
           if (choice === 'custom' && (!customArk || !customSwap)) {
             return htmlResponse(
@@ -468,6 +507,62 @@ export function createWebApp(deps: WebServerDeps): WebApp {
           if (generated) {
             return htmlResponse(setupGeneratedView({ nsec: nip19.nsecEncode(privateKey) }))
           }
+          return seeOther('/')
+        },
+      },
+      // Restore a whole wallet from a Backup-tab file (APP_DESIGN.md §5.4) —
+      // the way the key and its state move between hosts. Setup mode only: it
+      // replaces every row, so it must never meet a live account.
+      '/setup/import': {
+        POST: async (req) => {
+          const csrf = csrfGuard(req)
+          if (csrf) return csrf
+          if (state.current.mode !== 'setup') return seeOther('/')
+          const override = serverOverrides()
+          const fail = (importError: string, status = 400): Response =>
+            htmlResponse(
+              setupView({ importError, configPinned: override.arkServerUrl != null, canImport, lostAccount }),
+              { status },
+            )
+          if (!openImage || !startAccount) return fail('This bridge cannot import a backup.', 501)
+
+          const form = await req.formData()
+          const file = form.get('backup')
+          if (!(file instanceof Blob) || file.size === 0) return fail('Choose the backup file first.')
+          if (form.get('one_instance') !== 'on') {
+            return fail('Confirm that the bridge this backup came from is stopped for good.')
+          }
+          if (file.size > MAX_IMPORT_BYTES) {
+            return fail(`That file is ${Math.round(file.size / 1e6)} MB — larger than any bridge backup (limit ${MAX_IMPORT_BYTES / 1e6} MB).`)
+          }
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          if (!looksLikeSqlite(bytes)) return fail('That file is not a bridge backup (not a SQLite database).')
+
+          let image: Db
+          try {
+            image = openImage(asRollbackJournal(bytes))
+          } catch (err) {
+            return fail(`Could not open the backup: ${errMsg(err)}`)
+          }
+          let privateKey: Uint8Array
+          try {
+            ;({ privateKey } = prepareImage(image))
+            // The same server check /setup makes, on the server the backup
+            // runs on. A server that answers wrong (another network, a
+            // mismatched pair) refuses the import; one that doesn't answer
+            // doesn't — the wallet boots degraded and the exit tab works.
+            const set = effectiveServerSet(getServerRow(image), override)
+            const check = await validateServer(set, cfg.network)
+            if (!check.ok && !check.unreachable) return fail(`The backup's server doesn't check out: ${check.reason}`)
+            if (!check.ok) console.warn(`setup: import proceeds without the server — ${check.reason}`)
+            const summary = copyImage(db, image)
+            console.log(`setup: imported ${summary.npub} — ${summary.rows} rows in ${summary.tables} tables`)
+          } catch (err) {
+            return fail(err instanceof ImportError ? `Import refused: ${err.message}` : `Import failed: ${errMsg(err)}`)
+          } finally {
+            image.close()
+          }
+          await startAccount(privateKey)
           return seeOther('/')
         },
       },
@@ -1124,6 +1219,34 @@ export function createWebApp(deps: WebServerDeps): WebApp {
               'cache-control': 'no-store',
             },
           })
+        },
+      },
+      '/backup/key': {
+        // The key on screen (APP_DESIGN.md §5.4): what show-nsec / show-btc-key
+        // print on a desktop, for a host with no terminal. POST + CSRF for the
+        // same reason as the download; a ticked confirmation because a key on a
+        // phone's screen ends up in screenshots and over shoulders.
+        POST: async (req) => {
+          const g = csrfGuard(req)
+          if (g) return g
+          const account = loadAccount(db)
+          if (!account) return redirectToSetup()
+          const form = await req.formData()
+          if (form.get('confirm') !== 'on') {
+            return htmlResponse(backupView({ error: 'Tick the box first: the key is about to be on screen.' }), {
+              status: 400,
+            })
+          }
+          const which = form.get('which')
+          const page =
+            which === 'bitcoin'
+              ? bitcoinKeyView(bitcoinKey(account.privateKey, cfg.network))
+              : which === 'nostr'
+                ? nostrKeyView(nostrKey(account.privateKey))
+                : null
+          if (!page) return new Response('which: nostr or bitcoin', { status: 400 })
+          console.log(`backup: key shown (${which})`)
+          return htmlResponse(page, { headers: { 'cache-control': 'no-store' } })
         },
       },
       '/faq': {

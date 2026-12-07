@@ -23,7 +23,7 @@ describe('reconcileAtomicSendRows', () => {
       .run(conn.id, 'ff'.repeat(32), Math.floor(Date.now() / 1000))
     return conn.id
   }
-  const atomicSend = (state: AtomicSwapState) =>
+  const atomicSend = (state: AtomicSwapState, fee?: number) =>
     new SqliteAtomicSwapRepository(temp.db).create({
       id: 'atomic-send-1',
       direction: SwapDirection.Send,
@@ -32,8 +32,13 @@ describe('reconcileAtomicSendRows', () => {
       amount: 21,
       refundLocktime: Math.floor(Date.now() / 1000) + 3600,
       preimage: 'ee'.repeat(32),
+      fee,
     })
   const row = () => temp.db.query<{ state: string; preimage: string | null }, []>('SELECT state, preimage FROM transactions').get()!
+  const settled = () =>
+    temp.db
+      .query<{ fees_paid_msat: number; swap_id: string }, []>('SELECT fees_paid_msat, swap_id FROM transactions')
+      .get()!
   const spent = (id: number) => temp.db.query<{ s: number }, [number]>('SELECT spent_msat AS s FROM connections WHERE id = ?').get(id)!.s
 
   test("claimed: settled with the preimage and booked into the 'never' counter, once", () => {
@@ -43,6 +48,17 @@ describe('reconcileAtomicSendRows', () => {
     reconcileAtomicSendRows(temp.db)
     expect(row()).toEqual({ state: 'settled', preimage: 'ee'.repeat(32) })
     expect(spent(id)).toBe(21000)
+    expect(settled()).toEqual({ fees_paid_msat: 0, swap_id: 'atomic-send-1' })
+  })
+
+  test("claimed with the fee on the swap row: books a + fee, as the live settle does", () => {
+    const id = pendingRow()
+    atomicSend('claimed', 1)
+    reconcileAtomicSendRows(temp.db)
+    reconcileAtomicSendRows(temp.db)
+    expect(row().state).toBe('settled')
+    expect(settled().fees_paid_msat).toBe(1000)
+    expect(spent(id)).toBe(22000)
   })
 
   test('refunded: failed (the payment never landed)', () => {

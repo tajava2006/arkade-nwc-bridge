@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.util.AtomicFile
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -61,6 +62,7 @@ class HostService : Service() {
         val tok = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val downloads = File(cacheDir, "downloads").apply { deleteRecursively() }
         val server = LoopbackServer(tok, downloads) { HostLog.append(this, it) }
+        server.onAccount = ::recordAccount
         server.start()
         token = tok
         loopback = server
@@ -197,6 +199,7 @@ class HostService : Service() {
             .put("t", "init")
             .put("httpPort", server.port)
             .put("overrides", readOverrides())
+            .put("account", readAccount() ?: JSONObject.NULL)
         WebViewCompat.postWebMessage(wv, WebMessageCompat(init.toString(), arrayOf(theirs)), Uri.parse("https://${WebViewAssetLoader.DEFAULT_DOMAIN}"))
     }
 
@@ -211,6 +214,32 @@ class HostService : Service() {
         } catch (e: Exception) {
             HostLog.append(this, "config: files/config.json unreadable (${e.message}) — defaults")
             JSONObject()
+        }
+    }
+
+    // The account the worker's storage holds, recorded here in the app's own
+    // files, outside the WebView's storage. If that storage is ever evicted
+    // (APP_DESIGN.md §5.3), the next start passes this to the core, which then
+    // offers a restore instead of a fresh wallet. "Clear storage" deletes both.
+    private fun accountFile() = AtomicFile(File(filesDir, "account.json"))
+
+    private fun readAccount(): String? = try {
+        JSONObject(String(accountFile().readFully())).optString("npub").takeIf { it.startsWith("npub1") }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun recordAccount(npub: String) {
+        if (readAccount() == npub) return
+        val file = accountFile()
+        val out = file.startWrite()
+        try {
+            out.write(JSONObject().put("npub", npub).toString().toByteArray())
+            file.finishWrite(out)
+            HostLog.append(this, "account recorded: $npub")
+        } catch (e: IOException) {
+            file.failWrite(out)
+            HostLog.append(this, "account record failed: ${e.message}")
         }
     }
 

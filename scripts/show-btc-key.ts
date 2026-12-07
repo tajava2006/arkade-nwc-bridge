@@ -1,26 +1,18 @@
 // Print the bridge's key as a Bitcoin private key (WIF + tr() descriptor).
 //
-// This is escape hatch #1 for the post-exit funds: everything the exit
-// engine sweeps lands on the P2TR address derived from the same secp256k1
-// key that is the nostr identity (ts-sdk OnchainWallet: p2tr(xonly), no
-// script tree — exactly Bitcoin Core's tr(KEY) derivation). Import the
-// descriptor into any descriptor wallet, rescan, and the funds appear;
-// no bridge software needed ever again.
-//
-// Same sqlite conventions as show-nsec.ts: reads the db the bridge itself
-// would use, or a copy passed as an absolute path argument.
+// Escape hatch #1 for the post-exit funds (src/recovery.ts says why; the
+// Backup tab shows the same). Same sqlite conventions as show-nsec.ts: reads
+// the db the bridge itself would use, or a copy passed as an absolute path
+// argument.
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Database } from 'bun:sqlite'
-import { schnorr } from '@noble/curves/secp256k1.js'
-import { WIF, p2tr } from '@scure/btc-signer'
-import { getNetwork } from '@arkade-os/sdk'
 import { hexToBytes } from 'nostr-tools/utils'
 import { loadConfig } from '../src/host/bun_config'
-import { NETWORK } from '../src/defaults'
-import { withChecksum } from '../src/lib/descriptor'
+import { BITCOIN_KEY_NOTES, bitcoinKey } from '../src/recovery'
 
-const dbPath = process.argv[2] ? resolve(process.argv[2]) : loadConfig().dbPath
+const config = loadConfig()
+const dbPath = process.argv[2] ? resolve(process.argv[2]) : config.dbPath
 if (!existsSync(dbPath)) {
   console.error(`no database at ${dbPath} — has the bridge completed /setup?`)
   process.exit(1)
@@ -43,24 +35,11 @@ if (!row) {
   process.exit(1)
 }
 
-const privateKey = hexToBytes(row.nsec_hex)
-const network = getNetwork(NETWORK)
-const xonly = schnorr.getPublicKey(privateKey)
-const address = p2tr(xonly, undefined, network).address
-const wif = WIF(network).encode(privateKey)
-
-console.log(`address:    ${address}`)
-console.log(`WIF:        ${wif}`)
-console.log(`descriptor: ${withChecksum(`tr(${wif})`)}`)
+// The network the bridge runs on (data/config.json may say regtest).
+const key = bitcoinKey(hexToBytes(row.nsec_hex), config.network)
+console.log(`address:    ${key.address}`)
+console.log(`WIF:        ${key.wif}`)
+console.log(`descriptor: ${key.descriptor}`)
 console.log()
 console.log('Import into a normal Bitcoin wallet:')
-console.log('- Sparrow: File → New Wallet → paste the descriptor (Edit → Descriptor).')
-console.log('- Bitcoin Core: importdescriptors with the descriptor above and')
-console.log('  "timestamp": <unix time before your first exit sweep> — a rescan')
-console.log('  runs automatically; funds appear when it finishes.')
-console.log('- Wallets without taproot descriptor support (e.g. Electrum) will')
-console.log('  not find these coins; pick one that has it.')
-console.log()
-console.log('This is the SAME key as the nsec: whatever wallet you import it')
-console.log('into now also holds your nostr identity. Treat that machine')
-console.log('accordingly, and prefer sweeping onward to a fresh cold wallet.')
+for (const note of BITCOIN_KEY_NOTES) console.log(`- ${note}`)
