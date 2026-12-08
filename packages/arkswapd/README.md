@@ -265,7 +265,10 @@ bun run arkswapd:keygen /data/arkswapd.key   # once; refuses to overwrite
 - **Renewal:** a float coin renews at `floatRenewThresholdSecs` of batch life
   left — 1.25 × what a VHTLC receive needs (its T + the on-chain margin),
   never below two receive windows; ≈ 3.1d on mainnet. It has to stay inside
-  arkd's expiry gap, or arkd defers the renewal.
+  arkd's expiry gap, or arkd defers the renewal. Only a real coin (at least
+  dust, not swept) nearing that point starts one: the sub-dust change and any
+  swept coin ride along with it, so a float holding only those asks arkd for
+  nothing (arkd would defer such a round every pass).
 
 ## LND
 

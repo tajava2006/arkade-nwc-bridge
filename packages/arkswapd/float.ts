@@ -1,4 +1,4 @@
-import type { RenewalSplitContext, VirtualCoin } from '@arkade-os/sdk'
+import { canRecoverOnchain, canSpendOffchain, isSubdust, isVtxoExpiringSoon, type ExtendedVirtualCoin, type RenewalSplitContext } from '@arkade-os/sdk'
 import type { Logger } from './log.ts'
 
 // The float's upkeep. Every receive is funded from arkswapd's own coins
@@ -79,10 +79,32 @@ export function evenPlan(ctx: Pick<RenewalSplitContext, 'subtotal' | 'dust' | 'o
   return [ctx.subtotal]
 }
 
+/**
+ * Whether a renewal of `due` can get a round from arkd. The SDK counts every
+ * sub-dust coin as due and every swept one as recoverable, but arkd's expiry
+ * gap admits an intent only when some input is a real coin — offchain-
+ * spendable (so not swept: sub-dust is swept from birth), at least dust —
+ * nearing expiry; the rest ride along (SUBDUST_GRIEFING.md in the operator
+ * workspace). Without such a coin the round is deferred, so asking every pass
+ * only fills the log; the riders go with the next real renewal. The bridge's
+ * auto-refresh asks the same question (src/auto_refresh.ts needsRefresh).
+ */
+export function renewalAnchored(due: readonly ExtendedVirtualCoin[], dust: bigint, thresholdMs: number, now = new Date()): boolean {
+  return due.some((v) => canSpendOffchain(v, { timestamp: now }) && !isSubdust(v, dust) && isVtxoExpiringSoon(v, thresholdMs))
+}
+
+/** Swept or expired float coins worth recovering on their own: dust or more (sub-dust waits for a renewal to ride). */
+export function recoverableAtLeastDust(coins: readonly ExtendedVirtualCoin[], dust: bigint, now = new Date()): boolean {
+  return coins.some((v) => canRecoverOnchain(v, { timestamp: now }) && !isSubdust(v, dust))
+}
+
+/** arkd's answer to an intent no input warrants yet (the expiry gap). */
+const isDeferred = (msg: string): boolean => /intent deferred/i.test(msg)
+
 export interface FloatManager {
   /** The SDK wallet over the float (the operator CLI's sends and offboards). */
   wallet?(): Promise<import('@arkade-os/sdk').Wallet>
-  getExpiringVtxos(thresholdMs?: number): Promise<VirtualCoin[]>
+  getExpiringVtxos(thresholdMs?: number): Promise<ExtendedVirtualCoin[]>
   renewVtxos(
     eventCallback?: undefined,
     options?: { thresholdSeconds?: number; split?: { maxOutputs: number; plan(ctx: RenewalSplitContext): readonly bigint[] } },
@@ -99,6 +121,8 @@ export class FloatRenewer {
       /** Renew a coin once its batch has less than this left. */
       /** Seconds of batch life left at which a coin renews; may need arkd's info (read per pass). */
       thresholdSecs: number | (() => Promise<number>)
+      /** arkd's dust (read per pass — arkd may be down at boot). */
+      dust: () => Promise<bigint>
       /** Most outputs one renewal creates (arkd bounds a round's weight). */
       maxOutputs?: number
       log: Logger
@@ -138,10 +162,18 @@ export class FloatRenewer {
   async pass(): Promise<{ renewed?: string; recovered?: string }> {
     const { manager, lock, log } = this.d
     const out: { renewed?: string; recovered?: string } = {}
+    let due: ExtendedVirtualCoin[]
+    let dust: bigint
+    let thresholdSecs: number
     try {
-      const thresholdSecs = await this.threshold()
-      const due = await manager.getExpiringVtxos(thresholdSecs * 1000)
-      if (due.length > 0) {
+      thresholdSecs = await this.threshold()
+      ;[due, dust] = await Promise.all([manager.getExpiringVtxos(thresholdSecs * 1000), this.d.dust()])
+    } catch (e) {
+      log.warn(`float: cannot read the float, retrying next pass: ${(e as Error).message}`)
+      return out
+    }
+    if (renewalAnchored(due, dust, thresholdSecs * 1000)) {
+      try {
         const values = due.map((v) => v.value)
         out.renewed = await lock.run(() =>
           manager.renewVtxos(undefined, {
@@ -150,23 +182,27 @@ export class FloatRenewer {
           }),
         )
         log.info(`float: renewed ${due.length} coin(s) (${values.reduce((n, v) => n + v, 0)} sats) in round ${out.renewed}`)
+        // The swept and sub-dust coins rode along: nothing is left to recover.
+        return out
+      } catch (e) {
+        const msg = (e as Error).message
+        if (isDeferred(msg) || /below dust threshold/i.test(msg)) log.debug(`float: renewal not admitted yet: ${msg}`)
+        else log.warn(`float: renewal failed, retrying next pass: ${msg}`)
       }
-    } catch (e) {
-      const msg = (e as Error).message
-      // Only sub-dust change is due (claim/refund jitter remainders): it cannot
-      // form an output alone and rides along the next time a real coin is due.
-      if (/below dust threshold/i.test(msg)) log.debug(`float: nothing renewable yet: ${msg}`)
-      else log.warn(`float: renewal failed, retrying next pass: ${msg}`)
     }
-    try {
-      // Coins already swept (arkswapd was down past an expiry): back into a
-      // fresh batch. Throws when there is nothing to recover — that's the
-      // normal case, so only real failures are logged.
-      out.recovered = await lock.run(() => manager.recoverVtxos())
-      log.info(`float: recovered swept coins in round ${out.recovered}`)
-    } catch (e) {
-      const msg = (e as Error).message
-      if (!/no recoverable vtxos|dust threshold/i.test(msg)) log.warn(`float: recovery failed: ${msg}`)
+    // Coins already swept (arkswapd was down past an expiry): back into a fresh
+    // batch. Only a real coin is worth a round of its own — and arkd's expiry
+    // gap still defers one with nothing near expiry beside it; then it rides
+    // the next renewal, like the sub-dust change does.
+    if (recoverableAtLeastDust(due, dust)) {
+      try {
+        out.recovered = await lock.run(() => manager.recoverVtxos())
+        log.info(`float: recovered swept coins in round ${out.recovered}`)
+      } catch (e) {
+        const msg = (e as Error).message
+        if (isDeferred(msg) || /no recoverable vtxos|dust threshold/i.test(msg)) log.debug(`float: recovery not admitted yet: ${msg}`)
+        else log.warn(`float: recovery failed: ${msg}`)
+      }
     }
     return out
   }
