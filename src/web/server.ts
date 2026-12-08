@@ -94,6 +94,7 @@ import {
   sendConfirmView,
   sendResultView,
   submittedView,
+  refreshResultView,
   renderOffboardsFragment,
 } from './views/send'
 import { qrSvg } from './qr'
@@ -117,6 +118,7 @@ import {
   markOffboardSettled,
 } from '../offboards'
 import { sendSelected, splitHotPocket } from '../wallet_spend'
+import { isNotYetDue, startRefresh, type IntentTap, type SettleOutcome } from '../refresh'
 
 export interface SwrCaches {
   balance: AsyncCache<WalletBalance>
@@ -163,6 +165,9 @@ export type AppState =
       // dashboard's receive section.
       boardingAddress: string
       onboardingFeeProgram?: string
+      // The wallet provider's accepted registrations — /refresh answers
+      // "submitted" on its own intent's, not on a timer (src/refresh.ts).
+      intentTap: IntentTap
       // Used by /send to read ArkInfo (dust + intent-fee programs) for the
       // VTXO breakdown and offboard fee preview. A second RestArkProvider
       // alongside the wallet's internal one is fine — it's stateless REST.
@@ -237,6 +242,11 @@ export interface WebApp {
 }
 
 // A bridge database is a few MB; this only stops a wrong file from being read whole.
+// How long POST /refresh waits for the Ark server's answer before saying it
+// has none yet. Under the desktop's 30s idle cutoff (host/bun_web.ts); a phone
+// can spend seconds reading chain state before it even registers.
+const REFRESH_ANSWER_WITHIN_MS = 25_000
+
 const MAX_IMPORT_BYTES = 64e6
 
 export function createWebApp(deps: WebServerDeps): WebApp {
@@ -1617,13 +1627,11 @@ export function createWebApp(deps: WebServerDeps): WebApp {
       '/refresh': {
         // Consolidate-all: wallet.settle() with no params folds every VTXO
         // (incl. sub-dust + swept) + confirmed boarding into one fresh VTXO.
-        // arkd's expiry-gap gate rejects the intent at RegisterIntent time
-        // ("intent deferred") unless something warrants a round now — a
-        // near-expiry dust+ vtxo, boarding, or unrolled input. That rejection
-        // is fast; a round that IS admitted takes minutes. So race a short
-        // window: a fast deferral/error becomes a clear result page, while a
-        // real round falls through to fire-and-forget (background completes,
-        // balance reflects it over SSE). Not a money-out action → no durable row.
+        // The page waits for the Ark server's answer to the intent itself
+        // (src/refresh.ts): accepted → "submitted" and the round completes in
+        // the background (balance follows over SSE); refused → why. arkd's
+        // expiry-gap rule refuses while every coin has a long way to expiry —
+        // a normal answer, not a failure. Not a money-out action → no durable row.
         POST: async (req) => {
           const csrf = csrfGuard(req)
           if (csrf) return csrf
@@ -1634,74 +1642,81 @@ export function createWebApp(deps: WebServerDeps): WebApp {
             void ready.caches.balance.refresh()
             void ready.caches.sendData.refresh()
           }
-          const settled = ready.wallet
-            .settle()
-            .then(async (txid) => {
-              // Same post-consolidation split the auto-refresh does — the
-              // manual button must not leave a differently-shaped wallet.
-              try {
-                await splitHotPocket({
-                  wallet: ready.wallet,
-                  db,
-                  arkInfo: await ready.arkProvider.getInfo(),
-                })
-              } catch (err) {
-                console.warn('refresh: hot pocket split failed (wallet is consolidated):', err)
-              }
-              return txid
-            })
-            .then(
-              (txid) => ({ ok: true as const, txid }),
-              (err) => ({ ok: false as const, err }),
-            )
-          const raced = await Promise.race([
-            settled,
-            new Promise<'pending'>((res) => setTimeout(res, 4000, 'pending')),
-          ])
-
-          if (raced === 'pending') {
-            // Round in progress — let it complete in the background.
-            void settled.then((res) => {
-              if (res.ok) console.log(`refresh: consolidated — arkTxid ${res.txid}`)
-              else console.error(`refresh failed: ${errMsg(res.err)}`)
+          const outcome = await startRefresh({
+            tap: ready.intentTap,
+            settle: (hooks) =>
+              ready.wallet.settle(undefined, undefined, hooks).then(async (txid) => {
+                // Same post-consolidation split the auto-refresh does — the
+                // manual button must not leave a differently-shaped wallet.
+                try {
+                  await splitHotPocket({
+                    wallet: ready.wallet,
+                    db,
+                    arkInfo: await ready.arkProvider.getInfo(),
+                  })
+                } catch (err) {
+                  console.warn('refresh: hot pocket split failed (wallet is consolidated):', err)
+                }
+                return txid
+              }),
+            answerWithinMs: REFRESH_ANSWER_WITHIN_MS,
+          })
+          const logOutcome = (res: SettleOutcome): void => {
+            if (res.ok) {
+              console.log(`refresh: consolidated — arkTxid ${res.txid}`)
               refreshCaches()
-            })
-            return htmlResponse(
-              submittedView({
-                title: 'Refresh submitted',
-                lines: html`<p>Consolidating all VTXOs into one fresh VTXO.</p>`,
-              }),
-            )
+            } else if (isNotYetDue(errMsg(res.err))) console.log('refresh: not due yet — the server declined it')
+            else console.error(`refresh failed: ${errMsg(res.err)}`)
           }
 
-          if (raced.ok) {
-            console.log(`refresh: consolidated — arkTxid ${raced.txid}`)
-            refreshCaches()
-            return htmlResponse(
-              sendResultView({ label: 'Refresh', ok: true, detail: `Consolidated — arkTxid ${raced.txid}` }),
-            )
+          switch (outcome.kind) {
+            case 'submitted':
+              void outcome.done.then(logOutcome)
+              return htmlResponse(
+                refreshResultView({
+                  pill: 'pending',
+                  word: 'Submitted',
+                  detail:
+                    'The Ark server accepted the refresh. It lands with the next settlement round, ' +
+                    'usually within a few minutes, and the balance updates on its own when it does.',
+                }),
+              )
+            case 'no-answer':
+              void outcome.done.then(logOutcome)
+              return htmlResponse(
+                refreshResultView({
+                  pill: 'pending',
+                  word: 'No answer yet',
+                  detail:
+                    'The Ark server has not answered yet (a slow connection, or the wallet is still ' +
+                    'preparing). Nothing to do here: if the refresh goes through, the balance updates ' +
+                    'on its own; if not, nothing changes.',
+                }),
+              )
+            case 'settled':
+              logOutcome({ ok: true, txid: outcome.txid })
+              return htmlResponse(
+                refreshResultView({ pill: 'settled', word: 'Done', detail: `Consolidated — arkTxid ${outcome.txid}` }),
+              )
+            case 'rejected': {
+              const msg = errMsg(outcome.err)
+              if (isNotYetDue(msg)) {
+                logOutcome({ ok: false, err: outcome.err })
+                return htmlResponse(
+                  refreshResultView({
+                    pill: 'preconfirmed',
+                    word: 'Not yet',
+                    detail:
+                      'Your coins still have plenty of time before they expire, so the Ark server ' +
+                      'is not refreshing them yet. The wallet refreshes them on its own as they get ' +
+                      'closer to expiry.',
+                  }),
+                )
+              }
+              console.error(`refresh failed: ${msg}`)
+              return htmlResponse(refreshResultView({ pill: 'failed', word: 'Failed', detail: msg }), { status: 400 })
+            }
           }
-
-          // Fast rejection. "intent deferred" isn't a failure — it means no
-          // VTXO is near enough to expiry to warrant a round yet; sub-dust and
-          // swept funds fold in automatically once one is. Surface that instead
-          // of a misleading "submitted" that silently does nothing.
-          const msg = errMsg(raced.err)
-          if (/intent deferred/i.test(msg)) {
-            return htmlResponse(
-              sendResultView({
-                label: 'Refresh — nothing to consolidate',
-                ok: true,
-                detail:
-                  'No VTXO is close enough to expiry to warrant a settlement round right now, ' +
-                  'so nothing was consolidated. Sub-dust and swept funds fold in automatically ' +
-                  'once any VTXO nears expiry — or use an onchain offboard, which always ' +
-                  'consolidates them immediately.',
-              }),
-            )
-          }
-          console.error(`refresh failed: ${msg}`)
-          return sendError('Refresh', msg)
         },
       },
       '/events': {

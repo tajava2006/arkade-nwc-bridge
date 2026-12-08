@@ -342,7 +342,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
     const undo: Array<() => Promise<unknown> | unknown> = []
     try {
 
-      const { identity, wallet, address } = await initArkWallet(bootCfg, privateKey)
+      const { identity, wallet, address, intentTap } = await initArkWallet(bootCfg, privateKey)
       console.log(`  ark address    ${address}`)
       undo.push(() => wallet.dispose())
 
@@ -672,6 +672,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
         // /swaps/refund read it, since cfg no longer carries the runtime URL
         arkServerUrl: bootCfg.arkServerUrl,
         wallet,
+        intentTap,
         lightning,
         nostr,
         offers,

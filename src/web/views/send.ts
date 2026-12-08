@@ -248,7 +248,7 @@ export function sendView(args: {
         VTXO, not just the expiring one. And because every round costs the server an
         onchain transaction, a refresh is only admitted once some VTXO is actually
         approaching expiry — pressing this while everything still has days of margin
-        left is politely declined with a "nothing to consolidate" note.
+        left gets a "not yet" from the server, and nothing changes.
       </p>
       <form method="post" action="/refresh" onsubmit="return confirm('Consolidate all VTXOs into one fresh VTXO?')">
         <button type="submit">Refresh all</button>
@@ -326,7 +326,24 @@ export function sendResultView(args: {
   })
 }
 
-/** Fire-and-forget acknowledgement for a long-running round (offboard / refresh). */
+/** The Ark server's answer to a manual Refresh (POST /refresh). */
+export function refreshResultView(args: {
+  pill: 'settled' | 'pending' | 'preconfirmed' | 'failed'
+  word: string
+  detail: string
+}): RawHtml {
+  return layout({
+    title: 'Send',
+    current: 'send',
+    body: html`
+      <p class="pill ${args.pill}" style="display:inline-block">${args.word} · Refresh</p>
+      <p>${args.detail}</p>
+      <p><a href="/send">Back to send</a></p>
+    `,
+  })
+}
+
+/** Fire-and-forget acknowledgement for a long-running round (offboard). */
 export function submittedView(args: { title: string; lines: RawHtml }): RawHtml {
   return layout({
     title: 'Send',
