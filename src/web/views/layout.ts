@@ -2,7 +2,7 @@ import { html, raw, type RawHtml } from '../../lib/html'
 
 const STYLES = `
   body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; color: #222; line-height: 1.5; }
-  nav { display: flex; gap: 1em; border-bottom: 1px solid #ddd; padding-bottom: 0.5em; margin-bottom: 2em; }
+  nav { display: flex; flex-wrap: wrap; gap: 0.25em 1em; border-bottom: 1px solid #ddd; padding-bottom: 0.5em; margin-bottom: 2em; }
   nav a { text-decoration: none; color: #06c; padding: 0.25em 0; }
   nav a.active { font-weight: 600; color: #222; border-bottom: 2px solid #06c; }
   h1 { font-size: 1.6em; margin-top: 0; }
@@ -11,6 +11,9 @@ const STYLES = `
   th, td { text-align: left; padding: 0.5em 0.6em; border-bottom: 1px solid #eee; vertical-align: top; }
   th { background: #f6f6f6; font-weight: 600; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* A wide table on a phone would widen the page, and the WebView then
+     zooms the whole page out to fit it; it scrolls inside its own box. */
+  @media (max-width: 640px) { table { display: block; overflow-x: auto; } }
   button { padding: 0.4em 0.9em; cursor: pointer; font-size: 0.95em; border: 1px solid #ccc; background: white; border-radius: 4px; }
   button.danger { background: #f5f5f5; color: #c00; border-color: #c00; }
   button.danger:hover { background: #c00; color: white; }

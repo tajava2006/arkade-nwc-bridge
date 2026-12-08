@@ -76,7 +76,7 @@ export function setupView(args?: {
         </div>
 
         <h2>Identity</h2>
-        <p class="muted">Paste an existing nsec (from your Arkade Wallet backup — delegation must be disabled, see README — or any nostr key you control) and use it, or leave it blank and generate a fresh one. A generated key is shown on the next screen so you can back it up. After that it appears only when you ask on the Backup tab, behind a confirmation (on a desktop, <code>bun run show-nsec</code> prints it too).</p>
+        <p class="muted">Paste an existing nsec (from your Arkade Wallet backup — delegation must be disabled, see README — or any nostr key you control) and use it, or leave it blank and generate a fresh one. A generated key is shown on the next screen, and the Backup tab shows it again whenever you ask.</p>
         <label>
           nsec1… (or 64-char hex)
           <input
@@ -149,11 +149,11 @@ export function setupGeneratedView(args: { nsec: string }): RawHtml {
     title: 'Account created',
     current: 'setup',
     body: html`
-      <p>A fresh Ark identity was created and saved. Back it up now — losing this nsec means losing access to any funds sent to its Ark address.</p>
+      <p>A fresh Ark identity was created and saved in this bridge. Keep a copy somewhere else: if this device and the key are both lost, so are the funds at its Ark address.</p>
 
       <h2>Your nsec</h2>
       <pre>${args.nsec}</pre>
-      <p class="bad">Write it down now. No page shows it again on its own: the Backup tab shows it only when you ask and confirm, and downloads a copy of the whole database with the key inside. On a desktop, <code>bun run show-nsec</code> in the bridge directory prints it too.</p>
+      <p class="muted">No need to copy it this second. The <strong>Backup</strong> tab shows it again whenever you ask (behind a confirmation), and downloads the whole wallet as a file. On a desktop, <code>bun run show-nsec</code> in the bridge directory prints it too.</p>
       <p class="muted">This key is also a full nostr identity. A good backup home is a nostr signer on your phone — <a href="https://github.com/greenart7c3/Amber">Amber</a> (Android) or Clave (iOS) — which stores it encrypted and lets you use the same identity across nostr apps later.</p>
 
       <p><a href="/">Continue to dashboard →</a></p>
