@@ -196,8 +196,11 @@ export class ReceiveService {
     try {
       await (t ? this.vhtlcFundingFor(a, refundLocktime) : this.fundingFor(a, refundLocktime))
     } catch (e) {
-      if (e instanceof NoFunding) throw new HttpError(503, `cannot fund a receive right now: ${e.message}`)
-      throw e
+      if (!(e instanceof NoFunding)) throw e
+      // The why (which coins, how much) is the operator's: this API is public,
+      // and the float's shape is nobody else's business.
+      this.d.log.warn(`receive of ${a} sats refused, cannot fund it: ${e.message}`)
+      throw new HttpError(503, 'cannot take this receive right now')
     }
 
     const invoice = await lnd.addHoldInvoice({
