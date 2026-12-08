@@ -11,11 +11,14 @@ import {
 } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import type { Config } from './config'
+import { tapIntentRegistration, type IntentTap } from './refresh'
 
 export interface ArkContext {
   identity: SingleKey
   wallet: Wallet
   address: string
+  /** Accepted intent registrations on the wallet's own provider (the Refresh answer, src/refresh.ts). */
+  intentTap: IntentTap
 }
 
 // The SDK's backstop-renewal window — FIXED at 1h, deliberately NOT scaled
@@ -76,6 +79,7 @@ export async function initArkWallet(cfg: Config, privateKey: Uint8Array): Promis
   // SDK 0.5 takes providers, not URLs (arkServerUrl / esploraUrl are gone).
   const operatorProvider = new RestOperatorProvider(cfg.arkServerUrl)
   if (cfg.network !== 'regtest') assertCheckpointExitDelay(await operatorProvider.getInfo())
+  const intentTap = tapIntentRegistration(operatorProvider)
 
   const wallet = await Wallet.create({
     identity,
@@ -110,5 +114,5 @@ export async function initArkWallet(cfg: Config, privateKey: Uint8Array): Promis
   })
 
   const address = await wallet.getAddress()
-  return { identity, wallet, address }
+  return { identity, wallet, address, intentTap }
 }

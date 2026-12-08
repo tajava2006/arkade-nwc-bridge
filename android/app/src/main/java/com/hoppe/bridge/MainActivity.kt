@@ -10,6 +10,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Color
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -18,6 +21,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import java.io.File
 
@@ -27,6 +31,7 @@ import java.io.File
 // loads. Everything on screen is the core's HTML — this class only frames it.
 class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
+    private lateinit var root: FrameLayout
     private lateinit var web: WebView
     private var waitedMs = 0
     private var origin: String? = null
@@ -35,8 +40,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        root = edgeToEdgeRoot()
         web = newWebView()
-        setContentView(web)
+        root.addView(web)
+        setContentView(root)
+        drawUnderSystemBars()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -62,6 +70,36 @@ class MainActivity : Activity() {
     // Every WebView in the app shares one renderer process with the service's
     // hidden one, so when it dies this view dies too — and an unhandled
     // onRenderProcessGone kills the whole app process, engine included.
+    // targetSdk 35+ draws every window edge to edge on Android 15+, and the
+    // theme's action bar then lay over the top of the page: the tab row sat
+    // hidden behind it. Now there is no action bar (manifest theme), and the
+    // page lives in a container padded by the system bars, the cutout and
+    // the keyboard (which also keeps a focused field above it); the WebView
+    // itself ignores padding, so it isn't the one padded. On Android 11–14
+    // the window is made edge to edge too, so this padding is the only one
+    // on every version. Dark bar icons on the page's white.
+    private fun edgeToEdgeRoot(): FrameLayout = FrameLayout(this).apply {
+        setBackgroundColor(Color.WHITE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                WindowInsets.CONSUMED
+            }
+        }
+    }
+
+    // After setContentView: the insets controller needs the decor view.
+    private fun drawUnderSystemBars() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        window.setDecorFitsSystemWindows(false)
+        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(light, light)
+    }
+
     private fun newWebView(): WebView = WebView(this).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -86,9 +124,10 @@ class MainActivity : Activity() {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 HostLog.append(this@MainActivity, "ui: renderer gone (crash=${detail.didCrash()}) — new view")
                 if (view === web) {
+                    root.removeView(web)
                     web.destroy()
                     web = newWebView()
-                    setContentView(web)
+                    root.addView(web)
                     waitedMs = 0
                     main.postDelayed({ loadWhenReady() }, 500)
                 }

@@ -54,8 +54,10 @@ export async function handleMakeInvoice(
     )
   } catch (err) {
     // arkswapd refuses what it cannot fund right now (503) rather than hold a
-    // payer's HTLC it would have to cancel.
-    throw new NwcError('OTHER', `cannot issue an invoice right now: ${err instanceof Error ? err.message : String(err)}`)
+    // payer's HTLC it would have to cancel. The why stays in our log; the
+    // client gets the plain refusal.
+    console.warn(`make_invoice: ${amountSats}-sat invoice issue failed: ${err instanceof Error ? err.message : String(err)}`)
+    throw new NwcError('OTHER', 'cannot issue an invoice right now')
   }
 
   const createdAt = Math.floor(Date.now() / 1000)

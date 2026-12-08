@@ -261,7 +261,7 @@ async function handleOfferRequest(ctx: HandlerCtx, event: NostrEvent): Promise<v
     // error (Zeus turns any failure into "could not connect to the CLINK
     // relay"), so without this line a arkswapd-side refusal is invisible here.
     await respond(ctx, event, { error: 'Temporary Failure', code: ERR_TEMPORARY })
-    console.error(`clink: ${amount}-sat invoice issue failed:`, err)
+    console.warn(`clink: ${amount}-sat invoice issue failed: ${err instanceof Error ? err.message : String(err)}`)
     return
   }
 

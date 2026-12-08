@@ -46,6 +46,7 @@ describe.skipIf(!ARKD)('arkswapd float renewal on regtest', () => {
       }),
       lock: new FloatLock(),
       thresholdSecs: 10 * 86_400, // everything is due
+      dust: async () => (await signer.getInfo()).dust,
       log: silent,
     })
     const r = await renewer.pass()

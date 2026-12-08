@@ -266,7 +266,10 @@ async function handleEvent(
         ? err
         : new NwcError('INTERNAL', err instanceof Error ? err.message : String(err))
     await respondError(pool, conn.relays, conn, event, scheme, method, nwcErr)
-    console.error(`nostr: conn #${conn.id} ${method} failed:`, err)
+    // A handler's NwcError is an answer it chose (a refusal, a bad request):
+    // one line. Anything else escaped a handler, and its stack is the clue.
+    if (err instanceof NwcError) console.warn(`nostr: conn #${conn.id} ${method} failed: ${err.code}: ${err.message}`)
+    else console.error(`nostr: conn #${conn.id} ${method} failed:`, err)
   } finally {
     markEventProcessed(db, { eventId: event.id, connectionId: conn.id, method })
   }

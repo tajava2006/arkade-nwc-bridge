@@ -134,8 +134,9 @@ export function swapsView(args: {
 
     <h2>Atomic swaps <span class="muted">(arkswapd, custom, beta)</span></h2>
     <p class="muted">
-      Every Lightning payment, both ways and any amount, rides a shared 4-leaf vtxo — a custom, beta
-      protocol built for this bridge, served by the operator's arkswapd. In-flight <em>send</em>
+      Every Lightning payment, both ways and any amount, is an atomic swap with the operator's
+      arkswapd — a custom, beta protocol built for this bridge. From dust up it rides a VHTLC (either
+      side can enforce its part on chain); below dust, a shared 4-leaf vtxo. In-flight <em>send</em>
       funding is mirrored into the exit vault (visible on the Exit tab) until the swap resolves; if
       arkswapd never pays, the full funding is reclaimable here once T passes.
     </p>

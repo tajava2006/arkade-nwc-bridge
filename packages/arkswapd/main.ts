@@ -120,6 +120,7 @@ const float = new FloatRenewer({
   manager: floatManager,
   lock: floatLock,
   thresholdSecs: floatThresholdSecs,
+  dust: async () => (await signer.getInfo()).dust,
   log,
 })
 // The VHTLC's on-chain paths (PROTOCOL.md, on-chain enforcement): without a chain backend an

@@ -13,6 +13,7 @@ import { SseHub } from '../../src/lib/sse'
 import { openTempDb, type TempDb } from '../helpers/db'
 import type { ProofSyncService } from '../../src/exit/sync_service'
 import type { ExitEngine } from '../../src/exit/engine'
+import type { IntentTap } from '../../src/refresh'
 import {
   getProofPsbts,
   getVaultVtxo,
@@ -121,6 +122,9 @@ const STUB_OUTBOX: OutboxWatcher = {
   stop: async () => {},
 }
 
+// No registration is ever announced: the stub wallet's settle() resolves at once.
+const STUB_INTENT_TAP: IntentTap = { onRegistered: () => () => {} }
+
 const CFG: Config = {
   network: 'bitcoin',
   arkServerUrl: 'https://stub',
@@ -148,6 +152,7 @@ function readyState(): AppStateRef {
       mode: 'ready',
       arkServerUrl: 'https://stub',
       wallet,
+      intentTap: STUB_INTENT_TAP,
       // arkswapd's fee rule: 0.002% → 5 sats on the 250,000-sat review invoice.
       lightning: { arkswapdUrl: FAKE_ARKSWAPD.url.origin },
       nostr: STUB_NOSTR,
@@ -448,14 +453,14 @@ describe('web server', () => {
     expect(row?.amount_sat).toBe(5000) // recipient-net; fee 0 under empty intent-fee program
   })
 
-  // Skipped as the pair of the /refresh route disable (647bf09) — the route
-  // 404s on purpose until arkd lets a near-expiry input anchor a mixed-expiry
-  // intent (arkade-os/arkd#1119). Re-enable together with the route.
-  test.skip('POST /refresh acks immediately (fire-and-forget)', async () => {
+  // The page carries the server's answer (src/refresh.ts); the stub settle()
+  // lands at once, so the answer here is the finished round.
+  test('POST /refresh shows the Ark server answer', async () => {
     const res = await fetch(`${base}/refresh`, { method: 'POST' })
     expect(res.status).toBe(200)
     const body = await res.text()
-    expect(body).toContain('Refresh submitted')
+    expect(body).toContain('Done · Refresh')
+    expect(body).toContain('settletxid-stub')
   })
 })
 
@@ -486,6 +491,7 @@ describe('web server — setup mode', () => {
           mode: 'ready',
           arkServerUrl: 'https://stub',
           wallet,
+          intentTap: STUB_INTENT_TAP,
               nostr: STUB_NOSTR,
           offers: STUB_OFFERS,
           pool: STUB_POOL,
