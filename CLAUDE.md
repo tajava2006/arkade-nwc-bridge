@@ -149,6 +149,9 @@ src/
                                (all on today; `enabled` dep for a future
                                settings surface). Hook sites thread the
                                stable `notify` forwarder from core.ts
+    pool.ts                  — BridgePool: SimplePool with relay.onclose
+                               guarded by identity (no orphaned sockets
+                               when a dead relay's idle timer fires)
     publish.ts               — shared best-effort publishToRelays (allSettled,
                                per-relay warn, never throws)
     relay_gate.ts            — the one place that decides whether a NEW
@@ -305,8 +308,11 @@ row exists. Logs go to stdout; when running in background pipe to
   `NostrService.registerConnection` / `unregisterConnection` via
   its narrow interface. Don't reach into pool/handler internals
   from web code.
-- **Shared SimplePool.** `core.ts` constructs `new SimplePool({
-  enablePing: true })` and hands it to both
+- **Shared SimplePool.** `core.ts` constructs `new BridgePool({
+  enablePing: true })` ([`src/nostr/pool.ts`](src/nostr/pool.ts): a
+  SimplePool whose relays can only remove themselves from it — the stock
+  one let a dead relay's idle timer evict its live replacement and orphan
+  the socket) and hands it to both
   the outbox watcher and the nostr service. Don't construct a
   second pool in a subsystem — `listConnectionStatus` must stay the
   single source of truth, otherwise the outbox panel and
