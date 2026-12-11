@@ -217,6 +217,7 @@ const LIVE_SCRIPT = `<script>
     setTimeout(function () { location.href = '/connections' }, 1500)
   })
   on('balance-status', function (d) { swap('[data-balance]', d.html) })
+  on('infra-status', function (d) { swap('[data-infra]', d.html) })
   on('exit-readiness', function (d) { swap('[data-exit-readiness]', d.html) })
   on('send-breakdown', function (d) { swap('[data-breakdown]', d.html) })
   on('offboards-update', function (d) { swap('[data-offboards]', d.html) })

@@ -4,6 +4,8 @@ import type { RelayStatus } from '../../lib/relay_status'
 import type { ProofSyncSnapshot } from '../../exit/sync_service'
 import { qrSvg } from '../qr'
 import { layout } from './layout'
+import { infraExplainer, renderInfraFragment } from './infra'
+import type { InfraSnapshot } from '../../infra_health'
 
 /**
  * Inner content of the Balance stat tile. Returned alone so the SSE
@@ -158,6 +160,7 @@ export function dashboardView(args: {
   noffer: string
   offerRelay: RelayStatus
   activeConnections: number
+  infra?: InfraSnapshot
 }): RawHtml {
   const relay = args.offerRelay
   const relayBadge = relay.connected
@@ -179,6 +182,14 @@ export function dashboardView(args: {
         <div class="stat-label">Active connections</div>
         <div class="stat-value">${args.activeConnections}</div>
       </div>
+
+      ${args.infra
+        ? html`<h2>Services</h2>
+            <div class="relay-panel">
+              <div data-infra>${renderInfraFragment(args.infra)}</div>
+              ${infraExplainer()}
+            </div>`
+        : ''}
 
       <h2>Receive — three ways to deposit</h2>
       <div class="receive-grid">

@@ -50,6 +50,15 @@ src/
                                baselines — no backfill), own-boarding-input
                                sweep suppression, esplora-confirmed settles
   wallet.ts                  — privateKey → SingleKey → Wallet (in-memory repos)
+  boarding_reads.ts          — the wallet's on-chain deposit reads made
+                               lenient: an unreadable chain answers no
+                               deposits, so settle/refresh, balance, boot and
+                               the SDK's renewal poll go on with the VTXOs;
+                               .strict() for the history watcher
+  infra_health.ts            — Ark server / arkswapd / chain data reachability
+                               from the calls the bridge makes anyway (provider
+                               calls observed in place, push-ws state) — no
+                               probes; the dashboard's Services panel
   lightning_config.ts        — data/config.json `lightning` block (arkswapd
                                URL), strict; the solver-era keys refuse with
                                the reason. Pins Lightning over the /setup
@@ -97,7 +106,8 @@ src/
                                and pokes the reconciler on transitions. Pure
                                accelerator — the 30s reconciler stays the
                                backstop; dead endpoint degrades to polling.
-                               URL derived from the arkswapd URL
+                               URL derived from the arkswapd URL; its state
+                               is arkswapd's row on the Services panel
   polyfills.ts               — @noble/curves + @scure/btc-signer ESM warming
                                (bun async-ESM require trap) + EventSource shim
   core.ts                    — createBridge(platform) → { fetch, stop }:
@@ -327,10 +337,11 @@ row exists. Logs go to stdout; when running in background pipe to
   per call, no pagination — the old ark-side tab was removed for that.)
 - **Live UI = SSE fragments.** Pool callbacks fire in `core.ts` and
   dispatch named events through `SseHub` (`outbox-update`,
-  `connection-update`, `balance-status`). Layout
+  `connection-update`, `balance-status`, `infra-status`). Layout
   JS swaps `innerHTML` on `[data-outbox-panel]` /
   `[data-connection-relay-summary="<id>"]` /
-  `[data-connection-relay-detail="<id>"]` /  `[data-balance]`.
+  `[data-connection-relay-detail="<id>"]` /  `[data-balance]` /
+  `[data-infra]`.
   Pre-rendered HTML on the server keeps the
   client script ~20 lines; no client-side templating.
 

@@ -23,10 +23,13 @@ export interface PushWsDeps {
   db: Db
   /** Fired when any subscribed swap transitions — caller re-reconciles. */
   onPoke: () => void
+  /** Up on connect, down on a failed connect or a lost socket — arkswapd's reachability. */
+  onState?: (up: boolean) => void
   log?: (msg: string) => void
   /** Test hooks — production callers should leave the defaults. */
   resyncIntervalMs?: number
   reconnectDelayMs?: number
+  pingIntervalMs?: number
 }
 
 export interface PushWs {
@@ -39,6 +42,10 @@ export interface PushWs {
 const RESYNC_INTERVAL_MS = 5_000
 const RECONNECT_DELAY_MS = 15_000
 const PING_INTERVAL_MS = 30_000
+// The server answers every ping. Nothing heard for this long means a socket
+// the network dropped without telling us (a phone changing networks leaves
+// one open for many minutes): close it and reconnect.
+const SILENT_AFTER_MS = 2.5 * PING_INTERVAL_MS
 // The ws server caps subscribe args at 100 per message.
 const MAX_ARGS_PER_MSG = 100
 
@@ -58,6 +65,8 @@ export function startPushWs(deps: PushWsDeps): PushWs {
   const log = deps.log ?? console.log
   const resyncMs = deps.resyncIntervalMs ?? RESYNC_INTERVAL_MS
   const reconnectMs = deps.reconnectDelayMs ?? RECONNECT_DELAY_MS
+  const pingMs = deps.pingIntervalMs ?? PING_INTERVAL_MS
+  const silentMs = (pingMs / PING_INTERVAL_MS) * SILENT_AFTER_MS
 
   if (!deps.url) {
     return { stop() {} }
@@ -66,6 +75,7 @@ export function startPushWs(deps: PushWsDeps): PushWs {
 
   const repo = new SqliteAtomicSwapRepository(deps.db)
   let ws: WebSocket | null = null
+  let heardAt = 0
   let stopped = false
   let loggedDown = false
   // What we believe the server tracks for this connection. Optimistic — an
@@ -122,14 +132,18 @@ export function startPushWs(deps: PushWsDeps): PushWs {
         loggedDown = true
         console.warn(`push-ws: cannot connect to ${url}:`, err)
       }
+      deps.onState?.(false)
       scheduleReconnect()
       return
     }
     ws = socket
+    heardAt = Date.now()
 
     socket.addEventListener('open', () => {
       if (stopped) return
       loggedDown = false
+      heardAt = Date.now()
+      deps.onState?.(true)
       log(`push-ws: connected (${url})`)
       // Fresh connection knows nothing — resubscribe from scratch.
       subscribed = new Set()
@@ -137,6 +151,7 @@ export function startPushWs(deps: PushWsDeps): PushWs {
     })
     socket.addEventListener('message', (ev) => {
       if (stopped) return
+      heardAt = Date.now()
       try {
         const msg = JSON.parse(String(ev.data)) as {
           event?: string
@@ -156,6 +171,7 @@ export function startPushWs(deps: PushWsDeps): PushWs {
       if (ws !== socket) return // superseded by a newer connection
       ws = null
       if (stopped) return
+      deps.onState?.(false)
       if (!loggedDown) {
         loggedDown = true
         log(`push-ws: disconnected — reconnecting every ${Math.round(reconnectMs / 1000)}s (poll still covers)`)
@@ -170,7 +186,22 @@ export function startPushWs(deps: PushWsDeps): PushWs {
   resyncTimer = setInterval(resync, resyncMs)
   // Keepalive: NAT/idle timeouts between compose networks are unlikely but
   // free to guard against; the server answers with an `event: pong`.
-  pingTimer = setInterval(() => send({ op: 'ping' }), PING_INTERVAL_MS)
+  pingTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN && Date.now() - heardAt > silentMs) {
+      const dead = ws
+      ws = null // the close event of a superseded socket is ignored
+      try {
+        dead.close()
+      } catch {
+        // already going
+      }
+      log(`push-ws: no answer for ${Math.round(silentMs / 1000)}s — reconnecting`)
+      deps.onState?.(false)
+      connect()
+      return
+    }
+    send({ op: 'ping' })
+  }, pingMs)
 
   return {
     stop() {

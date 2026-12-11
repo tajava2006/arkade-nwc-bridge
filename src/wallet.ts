@@ -11,6 +11,8 @@ import {
 } from '@arkade-os/sdk'
 import { hex } from '@scure/base'
 import type { Config } from './config'
+import { tolerateBoardingReads, type BoardingReads } from './boarding_reads'
+import { observeCalls } from './infra_health'
 import { tapIntentRegistration, type IntentTap } from './refresh'
 
 export interface ArkContext {
@@ -19,6 +21,8 @@ export interface ArkContext {
   address: string
   /** Accepted intent registrations on the wallet's own provider (the Refresh answer, src/refresh.ts). */
   intentTap: IntentTap
+  /** The wallet reads its deposits leniently; this is the strict read (src/boarding_reads.ts). */
+  boardingReads: BoardingReads
 }
 
 // The SDK's backstop-renewal window — FIXED at 1h, deliberately NOT scaled
@@ -73,13 +77,29 @@ export function assertCheckpointExitDelay(info: Pick<OperatorInfo, 'checkpointTa
   }
 }
 
-export async function initArkWallet(cfg: Config, privateKey: Uint8Array): Promise<ArkContext> {
+export async function initArkWallet(
+  cfg: Config,
+  privateKey: Uint8Array,
+  hooks: {
+    /** Each provider call's reachability — the dashboard's services panel (src/infra_health.ts). */
+    observe?: (key: 'ark' | 'chain', ok: boolean, err?: unknown) => void
+  } = {},
+): Promise<ArkContext> {
   const identity = SingleKey.fromPrivateKey(privateKey)
 
+  const observe = (key: 'ark' | 'chain', target: object): void => {
+    if (hooks.observe) observeCalls(target, (ok, err) => hooks.observe!(key, ok, err))
+  }
   // SDK 0.5 takes providers, not URLs (arkServerUrl / esploraUrl are gone).
   const operatorProvider = new RestOperatorProvider(cfg.arkServerUrl)
+  observe('ark', operatorProvider)
   if (cfg.network !== 'regtest') assertCheckpointExitDelay(await operatorProvider.getInfo())
   const intentTap = tapIntentRegistration(operatorProvider)
+
+  const onchainProvider = new EsploraProvider(cfg.esploraUrls[0]!)
+  observe('chain', onchainProvider)
+  const indexerProvider = new RestIndexerProvider(cfg.arkServerUrl)
+  observe('ark', indexerProvider)
 
   const wallet = await Wallet.create({
     identity,
@@ -89,12 +109,12 @@ export async function initArkWallet(cfg: Config, privateKey: Uint8Array): Promis
     // (src/exit/) reads chain state from the same list, so normal mode and
     // ASP-dead mode agree on what's confirmed — and a config.json override
     // (e.g. a self-hosted mempool) retargets both at once.
-    onchainProvider: new EsploraProvider(cfg.esploraUrls[0]!),
+    onchainProvider,
     // The SDK's own indexer. The bridge used to substitute a whole-set reader
     // here because the 0.4 pager stopped after one arkd page (F23); 0.5 pages
     // on the server's own totals and sees every coin (regtest-checked with 155
     // coins and spent rows mixed in — test/regtest/sdk05_pager.test.ts).
-    indexerProvider: new RestIndexerProvider(cfg.arkServerUrl),
+    indexerProvider,
     // Node has no IndexedDB; rebuild local caches from the indexer on each
     // boot. We have our own sqlite in src/db.ts for bridge-level state
     // (connections, payments, invoices) — that's a separate concern.
@@ -113,6 +133,7 @@ export async function initArkWallet(cfg: Config, privateKey: Uint8Array): Promis
     settlementConfig: { vtxoThreshold: VTXO_RENEW_THRESHOLD_SECONDS },
   })
 
+  const boardingReads = tolerateBoardingReads(wallet)
   const address = await wallet.getAddress()
-  return { identity, wallet, address, intentTap }
+  return { identity, wallet, address, intentTap, boardingReads }
 }

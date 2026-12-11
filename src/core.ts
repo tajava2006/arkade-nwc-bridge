@@ -46,6 +46,8 @@ import {
   outboxPanelPayload,
 } from './lib/relay_status'
 import { renderBalanceFragment, renderExitReadinessFragment } from './web/views/dashboard'
+import { renderInfraFragment } from './web/views/infra'
+import { createInfraHealth, observeCalls } from './infra_health'
 import { renderBreakdownFragment } from './web/views/send'
 import { splitHotPocket } from './wallet_spend'
 
@@ -112,6 +114,12 @@ export async function createBridge(p: Platform): Promise<Bridge> {
 
   const appState: AppStateRef = { current: { mode: 'setup' } }
   const sseHub = new SseHub()
+
+  // Ark server / arkswapd / chain data reachability, read off the calls the
+  // bridge makes anyway (src/infra_health.ts) — the dashboard's services panel.
+  const infra = createInfraHealth()
+  infra.setEndpoint('chain', cfg.esploraUrls[0])
+  infra.onChange((snap) => sseHub.broadcast('infra-status', { html: renderInfraFragment(snap).value }))
 
   // Single shared pool for the whole bridge. Outbox watcher uses it for
   // bootstrap subs + outbox-relay ensureRelay; nostr service uses it
@@ -343,7 +351,12 @@ export async function createBridge(p: Platform): Promise<Bridge> {
     const undo: Array<() => Promise<unknown> | unknown> = []
     try {
 
-      const { identity, wallet, address, intentTap } = await initArkWallet(bootCfg, privateKey)
+      infra.setEndpoint('ark', bootCfg.arkServerUrl)
+      infra.setEndpoint('lightning', server.arkswapdUrl)
+      if (!server.arkswapdUrl) infra.set('lightning', 'off')
+      const { identity, wallet, address, intentTap, boardingReads } = await initArkWallet(bootCfg, privateKey, {
+        observe: (key, ok, err) => infra.observe(key, ok, err),
+      })
       console.log(`  ark address    ${address}`)
       undo.push(() => wallet.dispose())
 
@@ -355,6 +368,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
       // Second provider for ArkInfo reads (/send's dust + intent-fee programs).
       // Stateless REST; the wallet keeps its own internal one for signing.
       const arkProvider = new RestArkProvider(bootCfg.arkServerUrl)
+      observeCalls(arkProvider, (ok, err) => infra.observe('ark', ok, err))
 
       // Lightning: arkswapd, every amount both ways (D11), paired with the Ark
       // server (src/server_config.ts). None → Ark-only: NWC LN methods refuse
@@ -488,17 +502,31 @@ export async function createBridge(p: Platform): Promise<Bridge> {
       }
       const boardingEsplora = makeBoardingEsplora(bootCfg.esploraUrls[0]!)
       let boardingPassRunning = false
+      // Once per outage: the services panel shows it, and a stack a minute is noise.
+      let boardingPassFailing = false
       const runBoardingPass = (): void => {
         if (boardingPassRunning) return
         boardingPassRunning = true
         void reconcileBoardingHistory({
           db,
-          getBoardingUtxos: () => wallet.getBoardingUtxos(),
+          // Strict: a lenient [] would read as every deposit gone.
+          getBoardingUtxos: () => boardingReads.strict(),
           esplora: boardingEsplora,
           notify,
           log: (msg) => console.log(msg),
         })
-          .catch((err) => console.warn('boarding history pass failed:', err))
+          .then(() => {
+            if (boardingPassFailing) console.log('boarding history: passes run again')
+            boardingPassFailing = false
+          })
+          .catch((err) => {
+            if (!boardingPassFailing) {
+              console.warn(
+                `boarding history pass failed (quiet until one succeeds): ${err instanceof Error ? err.message : err}`,
+              )
+            }
+            boardingPassFailing = true
+          })
           .finally(() => {
             boardingPassRunning = false
           })
@@ -515,6 +543,8 @@ export async function createBridge(p: Platform): Promise<Bridge> {
           url: derivePushWsUrl(arkswapdUrl),
           db,
           onPoke: reconcileReceives,
+          // Always open with a ping every 30 s: arkswapd's reachability.
+          onState: (up) => infra.observe('lightning', up),
           log: (msg) => console.log(msg),
         })
       }
@@ -744,6 +774,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
       console.error(
         `boot: degraded — ${msg} (attempt ${bootAttempts}, retrying in ${BOOT_RETRY_MS / 1000}s)`,
       )
+      infra.set('ark', 'down', msg)
       if (appState.current.mode !== 'degraded') {
         // No network here: OnchainWallet.create only derives the P2TR from
         // the nsec key; the provider stays lazy until something reads it.
@@ -814,6 +845,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
     lostAccount,
     notify,
     serverOverrides,
+    infra,
   })
 
   const stop = async (): Promise<void> => {

@@ -174,6 +174,69 @@ describe('startPushWs', () => {
     }
   })
 
+  test('reports up on connect, down on a drop, up again after reconnecting', async () => {
+    const PORT = 48932
+    const relay = startMockBoltzWs(PORT)
+    const states: boolean[] = []
+    client = startPushWs({
+      url: `ws://127.0.0.1:${PORT}`,
+      db,
+      onPoke: () => {},
+      onState: (up) => states.push(up),
+      log: () => {},
+      reconnectDelayMs: 40,
+      pingIntervalMs: 30,
+    })
+    try {
+      await waitFor(() => states.length === 1)
+      expect(states).toEqual([true])
+      // Pongs keep a healthy socket alive across several ping periods.
+      await sleep(200)
+      expect(states).toEqual([true])
+      relay.dropAll()
+      await waitFor(() => states.length === 3)
+      expect(states).toEqual([true, false, true])
+    } finally {
+      relay.stop()
+    }
+  })
+
+  test('a socket that stops answering pings is replaced', async () => {
+    const PORT = 48933
+    let opens = 0
+    // Accepts the socket, then never says a word — a link the network
+    // dropped without a close.
+    const server = Bun.serve({
+      port: PORT,
+      fetch(req, srv) {
+        if (srv.upgrade(req)) return undefined as unknown as Response
+        return new Response('ws only')
+      },
+      websocket: {
+        open() {
+          opens++
+        },
+        message() {},
+      },
+    })
+    const states: boolean[] = []
+    client = startPushWs({
+      url: `ws://127.0.0.1:${PORT}`,
+      db,
+      onPoke: () => {},
+      onState: (up) => states.push(up),
+      log: () => {},
+      reconnectDelayMs: 40,
+      pingIntervalMs: 30,
+    })
+    try {
+      await waitFor(() => opens >= 2, 2000)
+      expect(states.slice(0, 3)).toEqual([true, false, true])
+    } finally {
+      server.stop(true)
+    }
+  })
+
   test('undefined url is a no-op handle', () => {
     client = startPushWs({ url: undefined, db, onPoke: () => {}, log: () => {} })
     client.stop()
