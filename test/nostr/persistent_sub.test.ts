@@ -3,6 +3,7 @@ import { SimplePool } from 'nostr-tools/pool'
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 
 import { openPersistentSub } from '../../src/nostr/persistent_sub'
+import { BridgePool } from '../../src/nostr/pool'
 import { createRelayGate } from '../../src/nostr/relay_gate'
 
 // Minimal NIP-01 relay: REQ → EOSE, tracks subids, broadcast() pushes an
@@ -45,6 +46,10 @@ function startMockRelay(port: number) {
     socketCount() {
       return subs.size
     },
+    // The relay (or the network) drops every socket; the server stays up.
+    kick() {
+      for (const ws of [...subs.keys()]) (ws as { close(): void }).close()
+    },
     reqCount() {
       let n = 0
       for (const ids of subs.values()) n += ids.size
@@ -66,7 +71,7 @@ describe('openPersistentSub', () => {
   // Production wiring (index.ts): no enableReconnect, the relay gate as
   // the pool's connect hook, and a watchdog calling gate.ensure.
   const productionPool = () => {
-    const pool = new SimplePool({ enablePing: true })
+    const pool = new BridgePool({ enablePing: true })
     const gate = createRelayGate({ pool, baseDelayMs: 100, stableAfterMs: 0, log: () => {} })
     pool.allowConnectingToRelay = (url) => gate.allow(url)
     pool.onRelayConnectionSuccess = (url) => gate.succeeded(url)
@@ -156,6 +161,50 @@ describe('openPersistentSub', () => {
 
       clearInterval(watchdog)
       for (const p of psubs) p.close()
+      pool.close([URL])
+      relay.stop()
+    },
+    15_000,
+  )
+
+  test(
+    'a dropped socket does not orphan the one that replaced it',
+    async () => {
+      // Regression: the dead relay object's idle timer (armed when its
+      // subs were released on the hard close) ran close() after
+      // idleTimeout, and the stock pool's onclose deleted the URL's entry —
+      // by then the reconnected relay. Its socket stayed open, unknown to
+      // the pool, and the watchdog opened another (src/nostr/pool.ts).
+      const PORT = 48915
+      const URL = `ws://127.0.0.1:${PORT}`
+      const relay = startMockRelay(PORT)
+      const { pool, gate } = productionPool()
+      pool.idleTimeout = 300 // production: 20 s
+
+      const psub = openPersistentSub({
+        pool,
+        relays: [URL],
+        label: 'orphan',
+        filter: { kinds: [1] },
+        retryIntervalMs: 100,
+        onevent: () => {},
+      })
+      const watchdog = setInterval(() => {
+        if (pool.listConnectionStatus().get(`${URL}/`) !== true) void gate.ensure(URL)
+      }, 100)
+
+      await sleep(400)
+      expect(relay.socketCount()).toBe(1)
+
+      for (let cycle = 0; cycle < 3; cycle++) {
+        relay.kick()
+        await sleep(1000) // reconnect, then past the dead object's idle timer
+        expect(relay.socketCount()).toBe(1)
+        expect(pool.listConnectionStatus().get(`${URL}/`)).toBe(true)
+      }
+
+      clearInterval(watchdog)
+      psub.close()
       pool.close([URL])
       relay.stop()
     },

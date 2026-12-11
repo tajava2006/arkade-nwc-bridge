@@ -3,7 +3,7 @@
 // allows — storage, ingress, lifecycle, OS hooks. The desktop host is
 // src/index.ts; the Android host runs this same module in a WebView worker.
 import './polyfills'
-import { SimplePool, useWebSocketImplementation } from 'nostr-tools/pool'
+import { useWebSocketImplementation } from 'nostr-tools/pool'
 
 import { installSseWatchdog } from './lib/sse_watchdog'
 import { serverOverridesFrom, type Config, type ConfigOverrides, type ServerOverrides } from './config'
@@ -33,6 +33,7 @@ import { autoRefreshPass } from './auto_refresh'
 import { resumeAtomicSends } from './atomic/send'
 import { startPushWs, derivePushWsUrl, type PushWs } from './atomic/push_ws'
 import { normalizeRelayUrl, startOutboxWatcher } from './nostr/outbox'
+import { BridgePool } from './nostr/pool'
 import { createRelayGate } from './nostr/relay_gate'
 import { startNotifier, type Notifier, type NotifyFn } from './nostr/notifier'
 import { listActiveConnections, prunePersistedEvents } from './nostr/connections'
@@ -136,7 +137,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
   // EOSE — ping_ws.ts. A browser WebSocket has no ping, so the Android worker
   // gets the fallback (APP_DESIGN.md §7.2, D-WS).
   useWebSocketImplementation(p.WebSocket)
-  const pool = new SimplePool({ enablePing: true })
+  const pool = new BridgePool({ enablePing: true })
   const relayGate = createRelayGate({ pool })
   pool.allowConnectingToRelay = (url) => relayGate.allow(url)
   // Re-pointed below once the UI dispatch exists; until then the gate
@@ -848,7 +849,7 @@ export async function createBridge(p: Platform): Promise<Bridge> {
 }
 
 function snapshotConnectionRelays(
-  pool: SimplePool,
+  pool: BridgePool,
   urls: readonly string[],
 ): { url: string; connected: boolean }[] {
   const live = pool.listConnectionStatus()
