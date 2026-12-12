@@ -76,6 +76,7 @@ import {
 } from '../lib/relay_status'
 import type { TransactionRow } from '../lib/transaction'
 import { dashboardView } from './views/dashboard'
+import type { InfraHealth } from '../infra_health'
 import { connectionsListView } from './views/connections'
 import { newConnectionForm, newConnectionResultView } from './views/new_connection'
 import { connectionDetailView } from './views/connection_detail'
@@ -232,6 +233,8 @@ export interface WebServerDeps {
    * desktop), read fresh on every call — /setup shows and honors the pin.
    */
   serverOverrides: () => ServerOverrides
+  /** Ark server / arkswapd / chain data reachability — the dashboard's services panel. */
+  infra?: InfraHealth
 }
 
 /** The UI as a fetch handler; the host decides how requests reach it. */
@@ -603,6 +606,7 @@ export function createWebApp(deps: WebServerDeps): WebApp {
               noffer: r.ready.offers.snapshot().noffer,
               offerRelay: r.ready.offers.getRelayStatus(),
               activeConnections: active.length,
+              infra: deps.infra?.snapshot(),
             }),
           )
         },
