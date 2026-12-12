@@ -15,9 +15,17 @@ export function faqView(): RawHtml {
     body: html`
       <h2>Is this wallet self-custodial?</h2>
       <p>
-        <strong>Strictly speaking, no.</strong> For the full picture, see the two
-        paragraphs below. On a Bitcoin L2 the claim splits into two separate questions,
-        and each has a sharp edge worth knowing.
+        <strong>Yes — as long as the wallet uses Ark the way Ark has to be used, and
+        that part is mostly this wallet's job, not yours.</strong> A self-custodial
+        layer 2 has to pass four tests: a deposit becomes L2 money atomically; a
+        withdrawal becomes an onchain coin atomically; you can withdraw on your own,
+        without the server and even against it; and nobody else can touch your L2
+        money. Ark passes the first three by design. The fourth has one exception —
+        money you have only just received — and that edge, like Ark's others, is
+        handled entirely on your side, by the client, with nothing asked of the
+        server. What decides ownership isn't whether the logic is simple but whether
+        it depends on anyone else: a little complexity that runs only on your own
+        device just takes care to build.
       </p>
       <p>
         <strong>Can I always escape to onchain L1 without anyone's help?</strong> Yes.
@@ -33,63 +41,119 @@ export function faqView(): RawHtml {
         server that fled. If it's just down, wait for it to come back and move your
         money out with an ordinary onchain send from the <a href="/send">Send tab</a> —
         that is always far cheaper than a unilateral exit. Press the exit button only
-        once you are convinced the server is gone for good.
+        once you are convinced the server is gone for good. What keeps that escape
+        worth taking — its cost — is the exit-cost question below.
       </p>
       <p>
-        <strong>Am I the only one who can spend it?</strong> Almost — with one edge
-        worth knowing. A VTXO you <em>received</em> offchain could in theory be
-        double-spent if the Ark server and a <em>previous owner</em> colluded. And
-        "previous owner" means the whole chain of custody back to the last time that
-        VTXO was anchored onchain by a refresh — not just the person who handed it to
-        you. That window closes at the next settlement round: a refresh anchors the
-        VTXO onchain and makes it unconditionally yours. So received funds are,
-        strictly speaking, not 100% yours until the next refresh.
+        <strong>Am I the only one who can spend it?</strong> For money that came from
+        someone else, not until its next refresh — treat it like an unconfirmed
+        onchain payment. A VTXO you <em>received</em> offchain could in theory be
+        double-spent if the Ark server colluded with a <em>previous owner</em>, and
+        "previous owner" means everyone who held it since it was last anchored onchain
+        by a refresh, not just the person who paid you. A refresh cuts that chain: it
+        re-issues the coin to you alone, committed onchain — from then on it is
+        cryptographically yours.
       </p>
       <p>
-        This is why a single refresh right after receiving buys full ownership for
-        everything downstream. Once a refresh has made a VTXO unconditionally yours,
-        spending it and taking the change back <em>looks</em> like it could still be
-        double-spent — but trace the chain of previous owners and it stops at your own
-        refresh, all of it you, so there's no one left to collude with. In practice: if
-        your style is to receive a large amount now and then and spend it down, refresh
-        once immediately after each receive and then just spend — from that point on
-        everything is always fully yours. And as the server matures and refreshes can
-        run far more often, that cryptographic finality will lock in almost the instant
-        you receive. Sub-dust amounts have their own caveat — see the sub-dust question
-        below.
+        And it stays yours. Spending a refreshed coin and taking the change back
+        <em>looks</em> like it could still be double-spent, but every previous owner of
+        that change is you, so there is no one left to collude with. Only money from
+        someone else starts a new unconfirmed stretch. So the whole mental model is the
+        one you already use onchain: a payment from someone else is zero-conf until it
+        settles — fine to accept for everyday amounts; for a large one, count it as
+        received once the refresh lands. If your style is to receive a large amount now
+        and then and spend it down in small payments, nearly everything you hold is
+        entirely yours. Sub-dust amounts have their own caveat — see the sub-dust
+        question below.
+      </p>
+
+      <h2>How long until money I received is fully mine?</h2>
+      <p>
+        Until your next refresh — and today that can take a while. Servers ration early
+        refreshes: the default server accepts one only once a coin is within
+        ${RENEW_WINDOW_LABEL} of its expiry (the same window this bridge's automatic
+        refresh uses) and answers "not yet" before that. A coin you receive keeps the
+        expiry of the coin that paid you, so its unconfirmed stretch can last anywhere
+        from hours to weeks.
+      </p>
+      <p>
+        Why the wait: a refresh is free to you and the server pays each round's onchain
+        fee, so a server that took every early refresh could be made to burn fees on
+        rounds forever. Gating them by expiry is the simple defense — a policy choice,
+        not a technical limit. Paradoxically, that makes the wait longest now, while Ark
+        is young. A round's onchain cost doesn't grow with the number of people
+        refreshing in it, so as more users bring in more fees, a server can afford to run
+        rounds far more often and let anyone who wants ride along in a round that is
+        happening anyway. It could also offer an early refresh for a small fee to someone
+        who just received a large sum with plenty of expiry left — and once that round is
+        running, everyone else who wants to can join it at no extra cost. Either way, the
+        stretch between receiving money and owning it outright shrinks as Ark grows.
       </p>
 
       <h2>What is a refresh?</h2>
       <p>
         An onchain settlement round that wipes a VTXO's history clean. It cuts the chain
-        of previous owners described above — the very thing that leaves received funds
-        theoretically double-spendable — and re-issues a brand-new VTXO bound to you and
-        you alone, committed onchain. At the same time it resets the expiry clock. The
-        server pays the
-        round's onchain fee; it costs you nothing. You rarely trigger it by hand:
-        while the bridge is running, the moment any VTXO comes within
-        ${RENEW_WINDOW_LABEL} of expiry, <em>all</em> VTXOs are automatically folded
-        into one fresh VTXO — fewer rounds for the server, one defragmented VTXO
-        with a full expiry reset for you. The manual button and the details are on
-        the <a href="/send">Send tab</a>.
+        of previous owners described above and re-issues a brand-new VTXO bound to you
+        and you alone, committed onchain. At the same time it resets the expiry clock
+        and the exit cost (see below). The server pays the round's onchain fee; it costs
+        you nothing. You rarely trigger it by hand: while the bridge is running, the
+        moment any VTXO comes within ${RENEW_WINDOW_LABEL} of expiry, <em>all</em> of
+        them are refreshed together, then split into a few small everyday coins and one
+        large one (the exit-cost question says why). The manual button and the details
+        are on the <a href="/send">Send tab</a>.
       </p>
 
       <h2>If full ownership needs an onchain refresh, why use Ark at all?</h2>
       <p>
-        Because a refresh isn't one onchain transaction per person. Lightning is the
-        clean contrast: once a channel is open it gives you nearly unlimited scale
-        <em>inside</em> it — but opening and closing that channel each burns block space
-        in proportion to the number of people, and that block space is spent
-        <em>exclusively</em> for that one participant. An Ark settlement round is a
-        <em>shared</em> transaction: many people refresh together in it, and its onchain
-        footprint stays essentially constant no matter how many join — the per-user VTXO
-        tree and connectors live offchain, and only one small commitment lands on L1.
-        Thousands could settle in the same fixed-size transaction. So in theory you can
-        confirm your ownership without ever once consuming block space for yourself
-        alone — you ride along in a round that was going to happen anyway. That is the
-        whole scaling argument: the block space a Lightning-only world spends one pair at
-        a time, Ark spends once for an entire round, so the number of self-custodial
-        users a single block can serve is far higher.
+        Because a refresh isn't an onchain transaction of your own. A settlement round is
+        one shared transaction: many people refresh in it together, and the coins being
+        refreshed add nothing to its size — the per-user tree lives offchain, and only a
+        small commitment lands on L1. Its block space stays constant however many people
+        refresh in it, which is different in kind from an exchange's batched withdrawal,
+        where every recipient still needs an output of their own. Lightning, by contrast,
+        spends block space one pair at a time to open and close each channel. People
+        entering from or leaving to the chain do add an input or an output each — block
+        space taken for them alone, so theirs to pay for (a withdrawal here already
+        carries its own fee) — while those who stay on L2 burden no one. Fees follow how
+        exclusively you take block space, so every one of these benefits comes from living
+        on L2.
+      </p>
+      <p>
+        So Ark scales Bitcoin, but in a different direction from Lightning. In internet
+        terms, Lightning improves latency and Ark improves throughput. Ark doesn't make a
+        large amount final in an instant, but large amounts rarely need that; what they
+        need is to settle without each one claiming block space for itself. Everyday
+        payments, where speed matters, settle offchain at once — and Lightning, both
+        ways, runs atomically through the operator's swap service, with no node for you
+        to run. Taken to its end, the first bitcoin someone ever receives could be a VTXO
+        and they might never touch the chain at all: even moving to another Ark server is
+        an atomic Lightning payment to a wallet there, not an onchain step. That is how
+        Ark scales.
+      </p>
+
+      <h2>Doesn't a unilateral exit get too expensive to be worth anything?</h2>
+      <p>
+        It can — this is the biggest thing an Ark wallet has to get right. Exiting a VTXO
+        means replaying onchain, in order, every offchain transaction since its last
+        refresh, and whoever exits pays all of their fees. Each offchain spend adds one
+        more transaction to replay, so a busy coin's exit cost climbs by a few hundred
+        sats per payment until it passes the coin's value; from then on your ownership
+        of that coin is ownership in name only. It is contagious, too: pay with a worn
+        coin and a clean one together and the change inherits both histories, and
+        nothing short of a refresh resets it. A wallet left to the defaults drifts to the
+        worst case — a refresh merges everything into one coin, and the SDK's selector
+        reaches for the largest coin first.
+      </p>
+      <p>
+        This wallet does the opposite. After each refresh it carves off three small
+        everyday coins of 5,000 sats and keeps the rest as one large coin. It pays from a
+        single coin whenever one covers the amount, and always the most worn-out first:
+        the coin with the least left after its exit cost, the one with the least still to lose.
+        The wear piles up in those pockets — if the server ever vanished, they are what
+        you would write off — while the large coin stays a short replay away from the
+        chain. The <a href="/exit">Exit tab</a> shows each coin's measured exit cost. A
+        cheap exit is also what makes the promise hold: if you can always walk away
+        cheaply, a server that refuses to cooperate only ruins itself.
       </p>
 
       <h2>What are the fees?</h2>
